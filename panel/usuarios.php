@@ -136,6 +136,12 @@ function mix(data, type, dataToSet) {
                                         <!-- Los datos se cargarán dinámicamente -->
                                     </tbody>
                                 </table>
+
+                                <div class="text-end mt-3">
+                                    <a href="auditoria.php" class="btn btn-danger">
+                                        <i class="fa-solid fa-clipboard-list"></i>&nbsp;Auditoría
+                                    </a>
+                                </div>
                             </div>
                         </div>
                     </div>

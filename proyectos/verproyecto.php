@@ -3,10 +3,13 @@
 // Autor: Marcelo Jiménez
 // Fulltrust Software
 // https://www.fulltrust.net
-// Fecha última actualización: 2026-11-16
+// Fecha última actualización: 2026-11-26
 // ************************************************************
-// Ficha de consulta de una iniciativa (se abre desde el mapa).
+// Ficha de consulta pública de una iniciativa (se abre desde el mapa).
 // Basada en los grupos y etiquetas de proyectos_editar.php, solo lectura.
+// Los campos con código (n_inst, cod_sector, cod_subsector, cod_tipo,
+// cod_etapa_actual, cod_actividad_actual) se leen desde su catálogo y,
+// si no hay código, se usa el texto guardado en proyectos.
 // ************************************************************
 
 @session_start();
@@ -27,17 +30,30 @@ $proyecto_id = isset($_GET['proyectos_id']) ? (int) $_GET['proyectos_id'] : 0;
 // -----------------------------------------------------
 $sql = "
     SELECT p.*,
-           COALESCE(s.sector_descripcion, p.sector) AS sector_txt,
-           s.sector_color
+           COALESCE(i.instrumentos_descripcion, p.instrumento_de_origen)      AS instrumento_txt,
+           COALESCE(s.sector_descripcion, p.sector)                          AS sector_txt,
+           s.sector_color,
+           COALESCE(ss.subsector_descripcion, p.subsector_de_inversion_sni)  AS subsector_txt,
+           COALESCE(t.tipo, p.tipo)                                          AS tipo_txt,
+           COALESCE(e.etapas_descripcion, p.etapa_actual)                    AS etapa_txt,
+           COALESCE(pr.procesos_descripcion, p.actividad_actual)             AS proceso_txt
     FROM proyectos p
-    LEFT JOIN sectores s ON s.sector_id = p.cod_sector
-    WHERE p.id = $proyecto_id
+    LEFT JOIN instrumentos i ON i.instrumentos_id = p.n_inst
+    LEFT JOIN sectores     s ON s.sector_id       = p.cod_sector
+    LEFT JOIN subsectores ss ON ss.subsector_id   = p.cod_subsector
+    LEFT JOIN tipo         t ON t.id              = p.cod_tipo
+    LEFT JOIN etapas       e ON e.etapas_id       = p.cod_etapa_actual
+    LEFT JOIN procesos    pr ON pr.procesos_id    = p.cod_actividad_actual
+    WHERE p.id = ?
       AND p.proyectos_status = 1
 ";
-if (!$result = $db->query($sql)) {
+$stmt = $db->prepare($sql);
+if (!$stmt) {
     die('Hay un error [' . $db->error . ']');
 }
-$row = $result->fetch_assoc();
+$stmt->bind_param('i', $proyecto_id);
+$stmt->execute();
+$row = $stmt->get_result()->fetch_assoc();
 
 if (!$row) {
     echo '<div style="padding:20px;text-align:center;color:#6c757d;">La iniciativa no existe o no está disponible.</div>';
@@ -49,7 +65,7 @@ $codigo = trim((string) ($row['codigo'] ?? ''));
 
 
 // -----------------------------------------------------
-// Avances (se calculan al vuelo, igual que la ficha de edición)
+// Totales de costo y gasto
 // -----------------------------------------------------
 $costo_pref  = (float) ($row['costos_perfil_prefactibilidad'] ?? 0);
 $costo_dis   = (float) ($row['costos_diseno'] ?? 0);
@@ -59,19 +75,6 @@ $total_monto = $costo_pref + $costo_dis + $costo_eje;
 $gasto_total = (float) ($row['gasto_perfil_prefactibilidad'] ?? 0)
              + (float) ($row['gasto_diseno'] ?? 0)
              + (float) ($row['gasto_ejecucion'] ?? 0);
-
-$sql = "
-    SELECT
-        COUNT(*)                                                             AS total_act,
-        SUM(CASE WHEN estado = 'Completa' THEN 1 ELSE 0 END)                 AS act_completas,
-        COALESCE(SUM(CASE WHEN estado = 'Completa' THEN monto ELSE 0 END),0) AS monto_completo
-    FROM actividades
-    WHERE proyecto = $proyecto_id
-";
-$act = ($r = $db->query($sql)) ? $r->fetch_assoc() : ['total_act' => 0, 'act_completas' => 0, 'monto_completo' => 0];
-$total_act          = (int) $act['total_act'];
-$avance_actividades = $total_act > 0   ? round((int) $act['act_completas'] * 100 / $total_act, 1) : 0;
-$avance_financiero  = $total_monto > 0 ? round((float) $act['monto_completo'] * 100 / $total_monto, 1) : 0;
 
 
 // -----------------------------------------------------
@@ -103,10 +106,10 @@ $gastos         = vp_por_etapa($db, 'gasto', $numero);
 $acciones = [];
 if ($codigo !== '') {
     $stmt = $db->prepare("
-        SELECT nombre_accion, inicio, fin, verificador
+        SELECT nombre_accion, inicio, fin, verificador, estado
         FROM acciones
         WHERE codigo_iniciativa = ?
-        ORDER BY (inicio IS NULL), inicio, (fin IS NULL), fin, id
+        ORDER BY (inicio IS NULL), inicio, (fin IS NULL), fin, (orden IS NULL), orden, id
     ");
     $stmt->bind_param('s', $codigo);
     $stmt->execute();
@@ -120,6 +123,22 @@ function vp_sem($fecha) {
     if ($t === false) return null;
     return (int) date('Y', $t) * 2 + ((int) date('n', $t) > 6 ? 1 : 0);
 }
+// Acción actual: la que está en curso hoy (inicio <= hoy <= fin).
+// Si no hay ninguna en curso, la próxima por comenzar; si todas terminaron, la última.
+$hoy = date('Y-m-d');
+$accion_actual = null; $accion_rotulo = '';
+$proxima = null; $ultima = null;
+foreach ($acciones as $a) {
+    $ini = $a['inicio'] ?: $a['fin'];
+    $fin = $a['fin'] ?: $a['inicio'];
+    if (!$ini) continue;
+    if ($ini <= $hoy && $fin >= $hoy) { $accion_actual = $a; $accion_rotulo = 'En curso'; break; }
+    if ($ini > $hoy && ($proxima === null || $ini < ($proxima['inicio'] ?: $proxima['fin']))) $proxima = $a;
+    if ($fin < $hoy && ($ultima === null || $fin > ($ultima['fin'] ?: $ultima['inicio']))) $ultima = $a;
+}
+if (!$accion_actual && $proxima) { $accion_actual = $proxima; $accion_rotulo = 'Próxima'; }
+if (!$accion_actual && $ultima)  { $accion_actual = $ultima;  $accion_rotulo = 'Última realizada'; }
+
 $g_ini = null; $g_fin = null;
 foreach ($acciones as $a) {
     $si = vp_sem($a['inicio']); $sf = vp_sem($a['fin']);
@@ -174,6 +193,14 @@ function vp_num($v) {
     if (vp_vacio($v)) return '';
     $f = (float) $v;
     return number_format($f, (floor($f) == $f) ? 0 : 2, ',', '.');
+}
+
+// Enlace a OpenStreetMap si la coordenada es válida
+function vp_osm($lat, $lng) {
+    $lat = trim((string) $lat); $lng = trim((string) $lng);
+    if (!is_numeric($lat) || !is_numeric($lng) || ((float) $lat == 0 && (float) $lng == 0)) return '';
+    $url = 'https://www.openstreetmap.org/?mlat=' . rawurlencode($lat) . '&mlon=' . rawurlencode($lng) . '#map=16/' . rawurlencode($lat) . '/' . rawurlencode($lng);
+    return '<a href="' . vp_h($url) . '" target="_blank" rel="noopener">' . vp_h($lat) . ', ' . vp_h($lng) . '</a>';
 }
 
 function vp_fecha($f) {
@@ -289,6 +316,8 @@ $nombre = $row['nombre_iniciativa'] ?: 'Iniciativa';
 .vp-card-t { font-size: 10px; font-weight: 700; color: #6c757d; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
 .vp-card-v { font-size: 24px; font-weight: 700; color: #023047; line-height: 1.1; }
 .vp-card-v.txt { font-size: 14px; font-weight: 600; line-height: 1.3; }
+.vp-card-r { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 8px; background: rgba(0,0,0,.07); font-size: 9px; letter-spacing: .3px; }
+.vp-card-f { font-size: 11px; color: #6c757d; margin-top: 4px; }
 .vp-bar { height: 6px; border-radius: 6px; background: rgba(0,0,0,.08); margin-top: 6px; overflow: hidden; }
 .vp-bar div { height: 100%; border-radius: 6px; }
 
@@ -376,6 +405,8 @@ $nombre = $row['nombre_iniciativa'] ?: 'Iniciativa';
 .vp-gantt .barra.fin { border-radius: 0 7px 7px 0; margin-right: 2px; }
 .vp-gantt .barra.ini.fin { border-radius: 7px; }
 .vp-acc-ver { font-size: 11px; color: #6c757d; margin-top: 3px; }
+.vp-acc-est { display: inline-block; font-size: 10px; font-weight: 600; padding: 1px 7px; margin-left: 4px; border-radius: 9px; background: #fff3e0; color: #b35c00; }
+.vp-valor a, .vp-tabla a { color: #1a5276; }
 .vp-nota { font-size: 11px; color: #6c757d; margin-top: 4px; }
 
 @media (max-width: 480px) {
@@ -401,8 +432,8 @@ $nombre = $row['nombre_iniciativa'] ?: 'Iniciativa';
     <?php if (!vp_vacio($row['sector_txt'])): ?>
     <span class="vp-chip sector" style="background:<?php echo vp_h(trim($row['sector_color'] ?: '#1a5276')); ?>"><?php echo vp_h($row['sector_txt']); ?></span>
     <?php endif; ?>
-    <?php if (!vp_vacio($row['tipo'])): ?>
-    <span class="vp-chip"><?php echo vp_h($row['tipo']); ?></span>
+    <?php if (!vp_vacio($row['tipo_txt'])): ?>
+    <span class="vp-chip"><?php echo vp_h($row['tipo_txt']); ?></span>
     <?php endif; ?>
     <?php if (($row['seleccionada_pm_sjm'] ?? '') === 'Si'): ?>
     <span class="vp-chip pm"><i class="fas fa-star"></i> Preseleccionada Plan Maestro SJM</span>
@@ -417,18 +448,17 @@ $nombre = $row['nombre_iniciativa'] ?: 'Iniciativa';
 <!-- Tarjetas -->
 <div class="vp-cards">
     <div class="vp-card" style="background:#e8f4f8; border-left:4px solid #4a8ecd;">
-        <div class="vp-card-t">% Avance Financiero</div>
-        <div class="vp-card-v"><?php echo vp_num($avance_financiero); ?>%</div>
-        <div class="vp-bar"><div style="width:<?php echo min($avance_financiero, 100); ?>%; background:#4a8ecd;"></div></div>
-    </div>
-    <div class="vp-card" style="background:#e8f5e9; border-left:4px solid #4a8f5e;">
-        <div class="vp-card-t">% Avance Actividades</div>
-        <div class="vp-card-v"><?php echo vp_num($avance_actividades); ?>%</div>
-        <div class="vp-bar"><div style="width:<?php echo min($avance_actividades, 100); ?>%; background:#4a8f5e;"></div></div>
+        <div class="vp-card-t">Etapa actual</div>
+        <div class="vp-card-v txt"><?php echo vp_h($row['etapa_txt'] ?: 'Sin etapa asignada'); ?></div>
     </div>
     <div class="vp-card" style="background:#fff3e0; border-left:4px solid #d17a4f;">
-        <div class="vp-card-t">Proceso Actual</div>
-        <div class="vp-card-v txt"><?php echo vp_h($row['actividad_actual'] ?: 'Sin proceso asignado'); ?></div>
+        <div class="vp-card-t">Acción actual<?php echo $accion_rotulo ? ' <span class="vp-card-r">' . vp_h($accion_rotulo) . '</span>' : ''; ?></div>
+        <?php if ($accion_actual): ?>
+        <div class="vp-card-v txt"><?php echo vp_h($accion_actual['nombre_accion']); ?></div>
+        <div class="vp-card-f"><?php echo vp_fecha($accion_actual['inicio']); ?> al <?php echo vp_fecha($accion_actual['fin']); ?></div>
+        <?php else: ?>
+        <div class="vp-card-v txt">Sin acciones registradas</div>
+        <?php endif; ?>
     </div>
 </div>
 
@@ -458,14 +488,14 @@ vp_seccion('fas fa-align-left', 'Descripción');
 ?>
 <div class="vp-grid">
     <?php
-    vp_campo('Instrumento de origen', $row['instrumento_de_origen'], 'full');
-    vp_campo('Tipología de iniciativa', $row['tipo']);
+    vp_campo('Instrumento de origen', $row['instrumento_txt'], 'full');
+    vp_campo('Tipología de iniciativa', $row['tipo_txt']);
     vp_campo('Descripción', $row['descripcion'], 'full');
     vp_campo('Eje estratégico', $row['eje_estrategico'], 'full');
     vp_campo('Objetivo estratégico', $row['objetivo_estrategico'], 'full');
     vp_campo('Unidad Técnica Responsable (UTR)', $row['utr'], 'full');
     vp_campo('Sector SNI', $row['sector_txt']);
-    vp_campo('Subsector SNI', $row['subsector_de_inversion_sni']);
+    vp_campo('Subsector SNI', $row['subsector_txt']);
     ?>
 </div>
 
@@ -491,13 +521,15 @@ if (vp_hay($row, ['brecha_principal', 'brecha_especifica', 'atributo_al_que_resp
 // ============================================================
 // EMPLAZAMIENTO (sin mapa)
 // ============================================================
-if ($localidades || $ubicaciones || vp_hay($row, ['localizacion', 'localizacion_2'])):
+$coord_principal = vp_osm($row['point_x'] ?? '', $row['point_y'] ?? '');
+if ($localidades || $ubicaciones || $coord_principal !== '' || vp_hay($row, ['localizacion', 'localizacion_2'])):
     vp_seccion('fas fa-map-marker-alt', 'Emplazamiento');
 ?>
 <div class="vp-grid">
     <?php
     vp_campo('Alcance', $row['localizacion']);
     vp_campo('Localización', $row['localizacion_2']);
+    vp_campo('Coordenadas (lat, lng)', $coord_principal, '', true);
     if ($localidades) {
         $chips = '<div class="vp-loc">';
         foreach ($localidades as $l) $chips .= '<span>' . vp_h($l) . '</span>';
@@ -514,6 +546,7 @@ if ($localidades || $ubicaciones || vp_hay($row, ['localizacion', 'localizacion_
         <tr>
             <th style="text-align:center; width:30px">N°</th>
             <th style="text-align:left">Descripción</th>
+            <th style="text-align:left">Coordenadas (lat, lng)</th>
         </tr>
     </thead>
     <tbody>
@@ -521,6 +554,7 @@ if ($localidades || $ubicaciones || vp_hay($row, ['localizacion', 'localizacion_
         <tr>
             <td style="text-align:center"><?php echo $i + 1; ?></td>
             <td><?php echo vp_h($u['descripcion']); ?></td>
+            <td style="white-space:nowrap"><?php echo vp_osm($u['latitud'], $u['longitud']); ?></td>
         </tr>
     <?php endforeach; ?>
     </tbody>
@@ -560,18 +594,48 @@ if (vp_hay($row, ['indicador_2', 'unidad_de_medida', 'cantidad_proyectada', 'can
 <?php endif; ?>
 
 <?php
-// Costos (M$)
-if ($total_monto > 0 || vp_hay($row, ['costo_unitario_ejecucion', 'origen_del_calculo_de_costos'])):
-    vp_sub('Costos (M$)');
+// Costos (M$) y fuente de financiamiento de cada etapa (columnas de proyectos)
+$etapas_costo = [
+    ['Prefactibilidad', 'costos_perfil_prefactibilidad', 'fuente_financiamiento_prefactibilidad'],
+    ['Diseño',          'costos_diseno',                 'fuente_financiamiento_diseno'],
+    ['Ejecución',       'costos_ejecucion',              'fuente_financiamiento_ejecucion'],
+];
+$hay_costos = false;
+foreach ($etapas_costo as $ec) {
+    if ((float) ($row[$ec[1]] ?? 0) > 0 || !vp_vacio($row[$ec[2]] ?? null)) $hay_costos = true;
+}
+if ($hay_costos || vp_hay($row, ['costo_unitario_ejecucion', 'origen_del_calculo_de_costos'])):
+    vp_sub('Costos y fuente de financiamiento (M$)');
+    if ($hay_costos):
 ?>
+<div class="vp-tabla-wrap">
+<table class="vp-tabla">
+    <thead>
+        <tr>
+            <th style="text-align:left">Etapa</th>
+            <th style="text-align:right">Costo M$</th>
+            <th style="text-align:left">Fuente de financiamiento</th>
+        </tr>
+    </thead>
+    <tbody>
+    <?php foreach ($etapas_costo as $ec):
+        if ((float) ($row[$ec[1]] ?? 0) <= 0 && vp_vacio($row[$ec[2]] ?? null)) continue; ?>
+        <tr>
+            <td><strong><?php echo $ec[0]; ?></strong></td>
+            <td style="text-align:right; white-space:nowrap"><?php echo vp_m($row[$ec[1]]); ?></td>
+            <td><?php echo vp_h($row[$ec[2]]); ?></td>
+        </tr>
+    <?php endforeach; ?>
+    </tbody>
+    <tfoot>
+        <tr><td style="text-align:right">Total</td><td style="text-align:right">
+<?php echo vp_m($total_monto); ?></td><td></td></tr>
+    </tfoot>
+</table>
+</div>
+<?php endif; ?>
 <div class="vp-grid">
     <?php
-    vp_campo('M$ Prefactibilidad', vp_m($row['costos_perfil_prefactibilidad']));
-    vp_campo('M$ Diseño', vp_m($row['costos_diseno']));
-    vp_campo('M$ Ejecución', vp_m($row['costos_ejecucion']));
-    if ($total_monto > 0) {
-        vp_campo('M$ TOTAL', '<span class="vp-total">' . vp_m($total_monto) . '</span>', '', true);
-    }
     vp_campo('Valor unidad ejecución M$', vp_m($row['costo_unitario_ejecucion']));
     vp_campo('Origen del cálculo de costos', $row['origen_del_calculo_de_costos'], 'full');
     ?>
@@ -606,7 +670,7 @@ if ($gastos) {
     vp_tabla_etapas($gastos);
 }
 
-if ($total_monto <= 0 && !$financiamiento && $gasto_total <= 0 && !$gastos
+if (!$hay_costos && !$financiamiento && $gasto_total <= 0 && !$gastos
     && !vp_hay($row, ['indicador_2', 'unidad_de_medida', 'cantidad_proyectada', 'cantidad_realizada', 'costo_unitario_ejecucion', 'origen_del_calculo_de_costos'])) {
     echo '<div class="vp-nada">Sin información de financiamiento.</div>';
 }
@@ -654,8 +718,8 @@ vp_seccion('fas fa-flag', 'Estado');
 ?>
 <div class="vp-grid">
     <?php
-    vp_campo('Etapa actual', $row['etapa_actual'] ?: 'Sin etapa asignada');
-    vp_campo('Actividad actual (proceso)', $row['actividad_actual'] ?: 'Sin proceso asignado');
+    vp_campo('Etapa actual', $row['etapa_txt'] ?: 'Sin etapa asignada');
+    vp_campo('Actividad actual (proceso)', $row['proceso_txt'] ?: 'Sin proceso asignado');
     ?>
 </div>
 
@@ -693,6 +757,9 @@ vp_seccion('fas fa-list-check', 'Acciones');
         <tr>
             <td class="col-acc">
                 <?php echo vp_h($a['nombre_accion']); ?>
+                <?php if (!vp_vacio($a['estado'])): ?>
+                <span class="vp-acc-est"><?php echo vp_h($a['estado']); ?></span>
+                <?php endif; ?>
                 <?php if (!vp_vacio($a['verificador'])): ?>
                 <div class="vp-acc-ver"><i class="fas fa-check-double"></i> <?php echo vp_h($a['verificador']); ?></div>
                 <?php endif; ?>

@@ -1,0 +1,17 @@
+# ----------------------------------------
+# Traffic acquisition: Session primary channel group (Default Channel Group)
+# Account: www.sitiosur.cl
+# Property: http://www.sitiosur.cl - GA4
+# ----------------------------------------
+# 
+# All Users
+# Start date: 20161001
+# End date: 20261123
+Session primary channel group (Default Channel Group),Sessions,Engaged sessions,Engagement rate,Average engagement time per session,Events per session,Event count,Key events,Session key event rate,Total revenue
+Direct,25848,4331,0.16755648406066234,6.901810584958217,3.5197694212318167,90979,0,0,0
+Organic Search,23896,11798,0.4937227987947774,25.497279879477738,4.394250083696016,105005,0,0,0
+Referral,1896,1298,0.6845991561181435,28.03481012658228,4.720991561181434,8951,0,0,0
+Organic Social,298,128,0.42953020134228187,15.973154362416107,4.151006711409396,1237,0,0,0
+Unassigned,164,15,0.09146341463414634,15.292682926829269,2.6219512195121952,430,0,0,0
+AI Assistant,111,61,0.5495495495495496,11.90990990990991,4.207207207207207,467,0,0,0
+Organic Video,29,7,0.2413793103448276,5.379310344827586,2.9655172413793105,86,0,0,0

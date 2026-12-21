@@ -47,7 +47,10 @@ if ($codigo === '') {
 // -----------------------------------------------------
 // Acción (debe pertenecer a la iniciativa)
 // -----------------------------------------------------
-$acc = ['nombre_accion' => '', 'inicio' => '', 'fin' => '', 'verificador' => ''];
+// Estados posibles de una acción
+$ESTADOS_ACCION = ['Programada', 'En proceso', 'Realizada'];
+
+$acc = ['nombre_accion' => '', 'inicio' => '', 'fin' => '', 'verificador' => '', 'estado' => 'Programada'];
 if (!$es_nueva) {
     $stmt = $db->prepare("SELECT * FROM acciones WHERE id = ? AND codigo_iniciativa = ?");
     $stmt->bind_param('is', $acciones_id, $codigo);
@@ -201,6 +204,25 @@ $url_volver = 'proyectos_editar.php?proyectos_id=' . (int) $pro['id'] . '#accion
       <div id="duracion" class="total-display">-</div>
     </div>
   </div>
+  <div class="col-md-3">
+    <div class="form-group">
+      <label for="estado">Estado</label>
+      <select class="form-select" id="estado" name="estado">
+        <option value="">Seleccione...</option>
+        <?php
+        $estado_actual = (string) ($acc['estado'] ?? '');
+        foreach ($ESTADOS_ACCION as $e) {
+            echo '<option value="' . h($e) . '"' . ($e === $estado_actual ? ' selected' : '') . '>' . h($e) . '</option>';
+        }
+        // Valor antiguo que ya no está en la lista: se muestra para no perderlo
+        if ($estado_actual !== '' && !in_array($estado_actual, $ESTADOS_ACCION, true)) {
+            echo '<option value="' . h($estado_actual) . '" selected>' . h($estado_actual) . '</option>';
+        }
+        ?>
+      </select>
+      <small class="text-muted">Situación actual de la acción.</small>
+    </div>
+  </div>
 </div>
 
 <div class="row">
@@ -276,10 +298,10 @@ $(document).ready(function () {
     actualizarContador();
 
 <?php if ($solo_lectura): ?>
-    $('#form1 input, #form1 textarea').prop('disabled', true);
+    $('#form1 input, #form1 textarea, #form1 select').prop('disabled', true);
 <?php else: ?>
     var modificado = false, saliendo = false;
-    $('#form1 input, #form1 textarea').on('change input', function () { modificado = true; });
+    $('#form1 input, #form1 textarea, #form1 select').on('change input', function () { modificado = true; });
     window.addEventListener('beforeunload', function (e) {
         if (modificado && !saliendo) { e.preventDefault(); e.returnValue = ''; }
     });
@@ -288,6 +310,7 @@ $(document).ready(function () {
         var nombre = $.trim($('#nombre_accion').val());
         var ini = $('#inicio').val(), fin = $('#fin').val();
         if (nombre === '')             { aviso('Atención', 'Ingrese el nombre de la acción.'); return; }
+        if ($('#estado').val() === '') { aviso('Atención', 'Seleccione el estado de la acción.'); return; }
         if (ini && fin && fin < ini)   { aviso('Atención', 'La fecha de fin no puede ser anterior a la de inicio.'); return; }
 
         var $b = $(this).prop('disabled', true);

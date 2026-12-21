@@ -88,6 +88,10 @@ if ($r && $row = $r->fetch_assoc()) {
 
 
 $puede_crear = in_array($perfil, ['ADMINISTRADOR', 'ÁREA'], true);
+
+// Fondo aleatorio de la portada: cualquier .jpg dentro de bck/
+$fondos = glob(__DIR__ . '/bck/*.jpg');
+$fondo_hero = $fondos ? 'bck/' . basename($fondos[array_rand($fondos)]) : 'img/MunicipioSJose8.jpg';
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -124,7 +128,7 @@ $puede_crear = in_array($perfil, ['ADMINISTRADOR', 'ÁREA'], true);
     min-height: 340px;
     display: flex;
     align-items: flex-end;
-    background: #5d7a8a url('img/MunicipioSJose8.jpg') center 40% / cover no-repeat;
+        background: #5d7a8a url('<?php echo h($fondo_hero); ?>') center 40% / cover no-repeat;
     box-shadow: 0 10px 30px rgba(2, 48, 71, .15);
 }
 .bv-hero::before {

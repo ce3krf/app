@@ -3,7 +3,7 @@
 // Autor: Marcelo Jiménez
 // Fulltrust Software
 // https://www.fulltrust.net
-// Fecha última actualización: 2026-11-16
+// Fecha última actualización: 2026-11-23
 // ************************************************************
 ?>
 <?php
@@ -239,7 +239,7 @@ $codigo_acciones = trim((string) ($row['codigo'] ?? ''));
 
 if (!$es_nuevo && $codigo_acciones !== '') {
     $stmt = $db->prepare("
-        SELECT id, nombre_accion, inicio, fin, verificador
+        SELECT id, nombre_accion, inicio, fin, verificador, estado
         FROM acciones
         WHERE codigo_iniciativa = ?
         ORDER BY (inicio IS NULL), inicio, (fin IS NULL), fin, id
@@ -248,6 +248,11 @@ if (!$es_nuevo && $codigo_acciones !== '') {
     $stmt->execute();
     $acciones = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 }
+
+// Acciones en ejecución (estado "En proceso"), ya vienen ordenadas por inicio
+$acciones_en_proceso = array_values(array_filter($acciones, function ($a) {
+    return trim((string) ($a['estado'] ?? '')) === 'En proceso';
+}));
 
 // Gantt semestral: índice de semestre = año * 2 + (0 = ene-jun, 1 = jul-dic)
 function semestre_idx($fecha) {
@@ -278,6 +283,16 @@ if ($gantt_ini !== null) {
 
 function fecha_cl($f) {
     return empty($f) ? '-' : date('d/m/Y', strtotime($f));
+}
+
+// Clase CSS según el estado de la acción (colores de fila, insignia y barra de la Gantt)
+function estado_accion_clase($estado) {
+    switch (trim((string) $estado)) {
+        case 'Programada': return 'programada';
+        case 'En proceso': return 'en-proceso';
+        case 'Realizada':  return 'realizada';
+        default:           return 'sin-estado';
+    }
 }
 
 
@@ -549,7 +564,7 @@ $lng_actual = $row['point_y'] ?? '';
 .localidad-item .form-check-input { margin: 0; }
 #miniMapaWrap {
     position: relative;
-    height: 280px;
+    height: 380px;
     border: 1px solid #dee2e6;
     border-radius: 10px;
     overflow: hidden;
@@ -569,8 +584,6 @@ $lng_actual = $row['point_y'] ?? '';
 #gasEditor { display: none; background: #f4f8fc; border: 1px solid #d6e3f0; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
 #gasTabla .fin-subtotal td { background: #f8f9fa; font-size: 12px; color: #495057; font-style: italic; }
 #gasTabla tfoot td { font-weight: 700; color: #023047; background: #eaf0fb; border-top: 2px solid #b8cfe8; }
-#ubicMapa { width: 100%; height: 340px; border-radius: 10px; border: 1px solid #dee2e6; margin-top: 6px; }
-#ubicMapaVacio { display: none; padding: 18px; text-align: center; color: #888; border: 1px dashed #ccc; border-radius: 10px; margin-top: 6px; }
 .ubic-num { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
     background: #e8743b; color: #fff; font-size: 12px; font-weight: 700; }
 .ubic-btn { border: 0; background: none; padding: 0; cursor: pointer; }
@@ -589,6 +602,25 @@ $lng_actual = $row['point_y'] ?? '';
 .gantt-barra.fin { border-top-right-radius: 8px; border-bottom-right-radius: 8px; margin-right: 2px; }
 .accion-verificador { font-size: 12px; color: #6c757d; margin-top: 3px; }
 
+/* Acciones: estado como texto con fondo de color */
+.estado-badge {
+    display: inline-block; padding: 4px 10px; border-radius: 12px;
+    font-size: 12px; font-weight: 600; white-space: nowrap; color: #fff;
+}
+.estado-badge.programada { background: #4472c4; }
+.estado-badge.en-proceso { background: #e0a800; color: #3d2e00; }
+.estado-badge.realizada  { background: #2e9e5b; }
+.estado-badge.sin-estado { background: #e9ecef; color: #6c757d; }
+.accion-programada .gantt-barra { background: #4472c4; }
+.accion-en-proceso .gantt-barra { background: #e0a800; }
+.accion-realizada  .gantt-barra { background: #2e9e5b; }
+.accion-sin-estado .gantt-barra { background: #adb5bd; }
+
+/* Tarjeta "Acción actual" */
+.info-card-texto { font-size: 18px; font-weight: 600; color: #023047; margin-top: 10px; line-height: 1.3; }
+.info-card-detalle { font-size: 13px; color: #6c757d; margin-top: 6px; }
+.info-card-vacio { font-size: 16px; font-weight: 400; color: #868e96; margin-top: 10px; }
+
 #miniMapaVacio {
     display: none;
     position: absolute; inset: 0;
@@ -604,6 +636,7 @@ $lng_actual = $row['point_y'] ?? '';
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 
 <script>
 async function exportarFichaPDF() {
@@ -708,6 +741,7 @@ $(function () {
                 <div class="col text-end d-flex justify-content-end gap-2">
                 <?php if (!$es_nuevo) { ?>
                 <button id="btnPdfFicha" onclick="exportarFichaPDF();" type="button" class="btn btn-secondary"><i class="fas fa-file-pdf"></i>&nbsp;Exportar PDF</button>
+                <button id="btnExcelFicha" onclick="exportarFichaExcel();" type="button" class="btn btn-success"><i class="fas fa-file-excel"></i>&nbsp;Exportar Excel</button>
                 <?php } ?>
                 <button onclick="window.location='proyectos.php'" type="button" class="btn btn-primary"><i class="fa-solid fa-chevron-left"></i>&nbsp;Volver</button>
                 </div>                        
@@ -716,36 +750,42 @@ $(function () {
             <div class="container">
             <form id="form1" name="form1">
 
+
 <?php if (!$es_nuevo) { ?>
 <!-- Tarjetas de Información Clave -->
+
 <div class="row mb-4">
-    <div class="col-md-4">
+    <div class="col-md-6">
         <div class="info-card" style="background-color: #e8f4f8; border-left: 4px solid #4a8ecd;">
-            <div class="info-card-titulo">% Avance Financiero</div>
-            <div class="info-card-valor"><?php echo round($avance_financiero, 1); ?>%</div>
-            <div class="progress" style="height: 8px; border-radius: 10px;">
-                <div class="progress-bar" style="width: <?php echo min($avance_financiero, 100); ?>%; background-color: #4a8ecd;" role="progressbar"></div>
-            </div>
+            <div class="info-card-titulo">Etapa actual</div>
+            <?php if (!empty($row['etapa_actual'])): ?>
+            <div class="info-card-texto"><?php echo h($row['etapa_actual']); ?></div>
+            <?php else: ?>
+            <div class="info-card-vacio">Sin etapa asignada</div>
+            <?php endif; ?>
         </div>
     </div>
-    <div class="col-md-4">
-        <div class="info-card" style="background-color: #e8f5e9; border-left: 4px solid #4a8f5e;">
-            <div class="info-card-titulo">% Avance Actividades</div>
-            <div class="info-card-valor"><?php echo round($avance_actividades, 1); ?>%</div>
-            <div class="progress" style="height: 8px; border-radius: 10px;">
-                <div class="progress-bar" style="width: <?php echo min($avance_actividades, 100); ?>%; background-color: #4a8f5e;" role="progressbar"></div>
+    <div class="col-md-6">
+        <div class="info-card" style="background-color: #fff8e1; border-left: 4px solid #e0a800;">
+            <div class="info-card-titulo">Acción actual</div>
+            <?php if ($acciones_en_proceso):
+                $a_act = $acciones_en_proceso[0];
+                $n_mas = count($acciones_en_proceso) - 1;
+            ?>
+            <div class="info-card-texto"><?php echo h($a_act['nombre_accion']); ?></div>
+            <div class="info-card-detalle">
+                <i class="fa-regular fa-calendar"></i>&nbsp;<?php echo fecha_cl($a_act['inicio']); ?> al <?php echo fecha_cl($a_act['fin']); ?>
+                <?php if ($n_mas > 0): ?>
+                &nbsp;&middot;&nbsp;<a href="#acciones">+<?php echo $n_mas; ?> <?php echo $n_mas === 1 ? 'otra acción' : 'otras acciones'; ?> en proceso</a>
+                <?php endif; ?>
             </div>
-        </div>
-    </div>
-    <div class="col-md-4">
-        <div class="info-card" style="background-color: #fff3e0; border-left: 4px solid #d17a4f;">
-            <div class="info-card-titulo">Proceso Actual</div>
-            <div style="font-size: 18px; font-weight: 600; color: #023047; margin-top: 10px;">
-                <?php echo h($row['actividad_actual'] ?: 'Sin proceso asignado'); ?>
-            </div>
+            <?php else: ?>
+            <div class="info-card-vacio">Sin acciones en proceso</div>
+            <?php endif; ?>
         </div>
     </div>
 </div>
+
 
 <div class="row">
 <div class="col"></div>  
@@ -938,27 +978,6 @@ seccion('fas fa-map-marker-alt', 'EMPLAZAMIENTO');
 </div>
 
 
-<!-- Ubicación actual (mini mapa) -->
-<a name="ubicacion" id="ubicacion"></a>
-<div class="row">
-  <div class="col-12">
-    <div class="form-group">
-      <div class="subseccion">Ubicación actual</div>
-      <div id="miniMapaWrap">
-        <div id="miniMapa"></div>
-        <div id="miniMapaVacio">
-          <i class="fa-solid fa-location-dot"></i>
-          <span>Sin ubicación registrada. Use "Seleccionar en mapa".</span>
-        </div>
-      </div>
-      <div class="mini-mapa-info">
-        <span id="miniMapaCoords"></span>
-        <span id="miniMapaLocalidades"><?php if ($localidades_txt) echo '<i class="fa-solid fa-map-pin"></i>&nbsp;' . h(implode(', ', $localidades_txt)); ?></span>
-      </div>
-    </div>
-  </div>
-</div>
-
 <!-- ========== UBICACIONES ADICIONALES ========== -->
 <a name="ubicaciones" id="ubicaciones"></a>
 <div class="row">
@@ -1025,18 +1044,40 @@ seccion('fas fa-map-marker-alt', 'EMPLAZAMIENTO');
     <tr><td colspan="5" class="text-muted">Cargando...</td></tr>
   </tbody>
 </table>
-
-<div id="ubicMapa"></div>
-<div id="ubicMapaVacio"><i class="fa-solid fa-location-dot"></i>&nbsp;Sin ubicaciones para mostrar en el mapa</div>
-<small class="text-muted d-block mt-1">
-  <i class="fa-solid fa-location-dot" style="color:#2a81cb"></i>&nbsp;Ubicación principal
-  &nbsp;&nbsp;<span class="ubic-num" style="width:14px;height:14px;font-size:9px;">1</span>&nbsp;Ubicaciones adicionales
-</small>
 <?php } ?>
     </div>
   </div>
 </div>
 <!-- ========== /UBICACIONES ADICIONALES ========== -->
+
+
+<!-- ========== MAPA ÚNICO: ubicación principal + ubicaciones adicionales ========== -->
+<a name="ubicacion" id="ubicacion"></a>
+<div class="row">
+  <div class="col-12">
+    <div class="form-group">
+      <div class="subseccion">Mapa de ubicaciones</div>
+      <div id="miniMapaWrap">
+        <div id="miniMapa"></div>
+        <div id="miniMapaVacio">
+          <i class="fa-solid fa-location-dot"></i>
+          <span>Sin ubicaciones registradas. Use "Seleccionar en mapa".</span>
+        </div>
+      </div>
+      <div class="mini-mapa-info">
+        <span>
+          <i class="fa-solid fa-location-dot" style="color:#2a81cb"></i>&nbsp;Ubicación principal
+          &nbsp;&nbsp;<span class="ubic-num" style="width:14px;height:14px;font-size:9px;">1</span>&nbsp;Ubicaciones adicionales
+        </span>
+        <span id="miniMapaCoords"></span>
+      </div>
+      <div class="mini-mapa-info">
+        <span id="miniMapaLocalidades"><?php if ($localidades_txt) echo '<i class="fa-solid fa-map-pin"></i>&nbsp;' . h(implode(', ', $localidades_txt)); ?></span>
+      </div>
+    </div>
+  </div>
+</div>
+<!-- ========== /MAPA ÚNICO ========== -->
 
 
 <?php
@@ -1076,7 +1117,7 @@ seccion('fas fa-dollar-sign', 'FINANCIAMIENTO');
   <?php campo($row, 'suma_costo_total', 'M$ TOTAL', 'Suma de Prefactibilidad, Diseño y Ejecución.', ['col' => 'col-md-3', 'class' => 'monto', 'value' => fnum($row['suma_costo_total'] ?? null), 'attrs' => 'readonly tabindex="-1" style="background-color:#f8f9fa; font-weight:600;"']); ?>
 </div>
 <div class="row">
-  <?php campo($row, 'costo_unitario_ejecucion', 'Valor unidad ejecución M$', 'Costo de ejecución por unidad.', ['col' => 'col-md-4', 'class' => 'monto', 'value' => fnum($row['costo_unitario_ejecucion'] ?? null)]); ?>
+  <?php campo($row, 'costo_unitario_ejecucion', 'Costo de ejecución por unidad M$', 'Costo de ejecución por unidad.', ['col' => 'col-md-4', 'class' => 'monto', 'value' => fnum($row['costo_unitario_ejecucion'] ?? null)]); ?>
   <?php campo($row, 'origen_del_calculo_de_costos', 'Origen del cálculo de costos', 'Ej: estimación paramétrica, ficha IDI, presupuesto oficial.', ['col' => 'col-md-8', 'maxlength' => 255, 'datalist' => 'origen_del_calculo_de_costos']); ?>
 </div>
 
@@ -1323,6 +1364,22 @@ seccion('fas fa-flag', 'ESTADO');
     </div>
   </div>
 </div>
+<div class="row">
+  <div class="col-md-6">
+    <div class="form-group">
+      <label for="proyectos_status">Visible en el mapa</label>
+      <?php
+      // 1 = visible en el mapa público. Una iniciativa nueva queda visible por defecto.
+      $visible_mapa = $es_nuevo ? '1' : (string) ($row['proyectos_status'] ?? '');
+      ?>
+      <select class="form-select" name="proyectos_status" id="proyectos_status">
+        <option value="1" <?php if ($visible_mapa === '1') echo 'selected'; ?>>Sí</option>
+        <option value="0" <?php if ($visible_mapa !== '1') echo 'selected'; ?>>No</option>
+      </select>
+      <small class="text-muted">Si es "No", la iniciativa no aparece en el mapa público ni se puede abrir su ficha desde ahí.</small>
+    </div>
+  </div>
+</div>
 
 
 <?php
@@ -1424,7 +1481,12 @@ Muestra las acciones de la ruta crítica de esta iniciativa, ordenadas por fecha
   <div class="col">
     <a name="acciones" id="acciones"></a><h5>ACCIONES DE LA INICIATIVA</h5>
   </div>
-  <div class="col" style="text-align:right">
+  <div class="col d-flex justify-content-end gap-2" data-html2canvas-ignore="true">
+    <?php if ($acciones): ?>
+    <button id="btnExcelAcciones" onclick="exportarAccionesExcel();" type="button" class="btn btn-success">
+      <i class="fas fa-file-excel"></i>&nbsp;Exportar acciones a Excel
+    </button>
+    <?php endif; ?>
     <?php if ($puede_editar_acc && $codigo_acciones !== ''): ?>
     <a href="acciones_editar.php?proyectos_id=<?php echo (int) $row['id']; ?>&acciones_id=0" class="btn btn-primary text-white" data-html2canvas-ignore="true">
       <i class="fa-solid fa-plus"></i>&nbsp;Nueva acción
@@ -1445,6 +1507,7 @@ Muestra las acciones de la ruta crítica de esta iniciativa, ordenadas por fecha
   <thead>
     <tr class="table-primary">
       <th class="labels" scope="col" rowspan="2" style="width:60px">EDITAR</th>
+      <th class="labels text-center" scope="col" rowspan="2" style="width:110px">ESTADO</th>
       <th class="labels" scope="col" rowspan="2" style="min-width:280px">ACCIÓN</th>
       <th class="labels text-center" scope="col" rowspan="2" style="width:95px">INICIO</th>
       <th class="labels text-center" scope="col" rowspan="2" style="width:95px">FIN</th>
@@ -1464,14 +1527,19 @@ Muestra las acciones de la ruta crítica de esta iniciativa, ordenadas por fecha
       $sf = semestre_idx($a['fin']);
       if ($si === null) $si = $sf;
       if ($sf === null) $sf = $si;
+      $est_txt   = trim((string) ($a['estado'] ?? ''));
+      $est_clase = estado_accion_clase($est_txt);
   ?>
-    <tr>
+    <tr class="accion-<?php echo $est_clase; ?>">
       <td>
         <?php if ($puede_editar_acc): ?>
         <a href="acciones_editar.php?acciones_id=<?php echo (int) $a['id']; ?>&proyectos_id=<?php echo (int) $row['id']; ?>"><img src="img/edit.png" width="32"></a>
         <?php else: ?>
         <a href="acciones_editar.php?acciones_id=<?php echo (int) $a['id']; ?>&proyectos_id=<?php echo (int) $row['id']; ?>" title="Ver"><img src="img/document.png" width="32"></a>
         <?php endif; ?>
+      </td>
+      <td class="text-center">
+        <span class="estado-badge <?php echo $est_clase; ?>"><?php echo $est_txt !== '' ? h($est_txt) : 'Sin estado'; ?></span>
       </td>
       <td>
         <?php echo h($a['nombre_accion']); ?>
@@ -1520,7 +1588,7 @@ Muestra las acciones de la ruta crítica de esta iniciativa, ordenadas por fecha
 // aunque una regla general oculte o deshabilite el botón.
 (function () {
     function habilitarExportar() {
-        $('#btnPdfFicha').prop('disabled', false).removeClass('d-none disabled').css('opacity', '')
+        $('#btnPdfFicha, #btnExcelFicha, #btnExcelAcciones').prop('disabled', false).removeClass('d-none disabled').css('opacity', '')
             .each(function () { this.style.setProperty('display', 'inline-block', 'important'); });
     }
     $(habilitarExportar);
@@ -1624,46 +1692,76 @@ function sincronizarTexto($sel) {
 
 
 // ============================================================
-// Mini mapa (ubicación actual, al final de la ficha)
+// Mapa único: ubicación principal (point_x / point_y) + ubicaciones adicionales
 // ============================================================
-var miniMap    = null;
-var miniMarker = null;
+var miniMap   = null;
+var miniCapa  = null;
+var ubicLista = [];   // ubicaciones adicionales (se cargan vía API si la iniciativa ya existe)
 
 function actualizarMiniMapa() {
+    var puntos = [];
+
+    // Ubicación principal
     var lat = parseCoord($('#point_x').val());
     var lng = parseCoord($('#point_y').val());
-    var valido = (lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180);
+    var hayPrincipal = (lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180);
+    if (hayPrincipal) {
+        puntos.push([lat, lng]);
+        $('#miniMapaCoords').html('<i class="fa-solid fa-crosshairs"></i>&nbsp;Principal: Lat ' + lat.toFixed(6) + ' | Lng ' + lng.toFixed(6));
+    } else {
+        $('#miniMapaCoords').text('');
+    }
 
-    if (!valido) {
+    // Ubicaciones adicionales
+    var adicionales = [];
+    ubicLista.forEach(function (u, i) {
+        var la = parseCoord(u.latitud), ln = parseCoord(u.longitud);
+        if (la !== null && ln !== null) {
+            adicionales.push({ n: i + 1, desc: u.descripcion, ll: [la, ln] });
+            puntos.push([la, ln]);
+        }
+    });
+
+    if (!puntos.length || typeof L === 'undefined') {
         $('#miniMapa').hide();
         $('#miniMapaVacio').css('display', 'flex');
-        $('#miniMapaCoords').text('');
         return;
     }
 
     $('#miniMapaVacio').hide();
     $('#miniMapa').show();
-    $('#miniMapaCoords').html('<i class="fa-solid fa-crosshairs"></i>&nbsp;Lat ' + lat.toFixed(6) + ' | Lng ' + lng.toFixed(6));
 
     if (!miniMap) {
         miniMap = L.map('miniMapa', {
             zoomControl: true,
             scrollWheelZoom: true,
             attributionControl: true
-        }).setView([lat, lng], 14);
+        }).setView(puntos[0], 14);
 
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
             maxZoom: 19,
             crossOrigin: true   // necesario para que salga en el PDF (html2canvas)
         }).addTo(miniMap);
-
-        miniMarker = L.marker([lat, lng]).addTo(miniMap);
-    } else {
-        miniMarker.setLatLng([lat, lng]);
-        miniMap.setView([lat, lng], miniMap.getZoom());
     }
-    setTimeout(function () { miniMap.invalidateSize(); }, 100);
+
+    if (miniCapa) miniCapa.remove();
+    miniCapa = L.layerGroup().addTo(miniMap);
+
+    if (hayPrincipal) {
+        L.marker([lat, lng]).addTo(miniCapa).bindTooltip('Ubicación principal');
+    }
+    adicionales.forEach(function (a) {
+        L.marker(a.ll, {
+            icon: L.divIcon({ className: '', html: '<div class="ubic-icono">' + a.n + '</div>', iconSize: [28, 28], iconAnchor: [14, 14] })
+        }).addTo(miniCapa).bindTooltip($('<div>').text(a.n + '. ' + (a.desc || '')).html());
+    });
+
+    setTimeout(function () {
+        miniMap.invalidateSize();
+        if (puntos.length === 1) miniMap.setView(puntos[0], 15);
+        else miniMap.fitBounds(puntos, { padding: [30, 30], maxZoom: 16 });
+    }, 100);
 }
 
 function actualizarLocalidadesTexto() {
@@ -1813,9 +1911,6 @@ $(document).ready(function () {
 <?php if (!$es_nuevo): ?>
 var UBIC_PID      = <?php echo (int) $row['id']; ?>;
 var UBIC_EDITABLE = <?php echo !empty($puede_editar_ubic) ? 'true' : 'false'; ?>;
-var ubicLista     = [];
-var ubicMap       = null;
-var ubicCapa      = null;
 
 function escH(s) { return $('<div>').text(s == null ? '' : String(s)).html(); }
 
@@ -1823,7 +1918,7 @@ function ubicCargar() {
     $.getJSON('api/api_proyectos.php', { token: $('#token').val(), task: 'ubic_list', proyectos_id: UBIC_PID }, function (r) {
         ubicLista = (r && r.ok) ? r.data : [];
         ubicPintarTabla();
-        ubicPintarMapa();
+        actualizarMiniMapa();
     }).fail(function () {
         $('#ubicBody').html('<tr><td colspan="5" class="text-danger">No se pudieron cargar las ubicaciones.</td></tr>');
     });
@@ -1852,51 +1947,6 @@ function ubicPintarTabla() {
     $('#ubicBody').html(html);
 }
 
-function ubicPintarMapa() {
-    var puntos = [];
-    var latP = parseCoord($('#point_x').val()), lngP = parseCoord($('#point_y').val());
-    var hayPrincipal = (latP !== null && lngP !== null);
-    if (hayPrincipal) puntos.push([latP, lngP]);
-
-    var adicionales = [];
-    ubicLista.forEach(function (u, i) {
-        var la = parseCoord(u.latitud), ln = parseCoord(u.longitud);
-        if (la !== null && ln !== null) { adicionales.push({ n: i + 1, u: u, ll: [la, ln] }); puntos.push([la, ln]); }
-    });
-
-    if (!puntos.length || typeof L === 'undefined') {
-        $('#ubicMapa').hide(); $('#ubicMapaVacio').show();
-        return;
-    }
-    $('#ubicMapaVacio').hide(); $('#ubicMapa').show();
-
-    if (!ubicMap) {
-        ubicMap = L.map('ubicMapa', { scrollWheelZoom: false });
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-            maxZoom: 19,
-            crossOrigin: true
-        }).addTo(ubicMap);
-    }
-    if (ubicCapa) ubicCapa.remove();
-    ubicCapa = L.layerGroup().addTo(ubicMap);
-
-    if (hayPrincipal) {
-        L.marker([latP, lngP]).addTo(ubicCapa).bindTooltip('Ubicación principal');
-    }
-    adicionales.forEach(function (a) {
-        L.marker(a.ll, {
-            icon: L.divIcon({ className: '', html: '<div class="ubic-icono">' + a.n + '</div>', iconSize: [28, 28], iconAnchor: [14, 14] })
-        }).addTo(ubicCapa).bindTooltip(escH(a.n + '. ' + a.u.descripcion));
-    });
-
-    setTimeout(function () {
-        ubicMap.invalidateSize();
-        if (puntos.length === 1) ubicMap.setView(puntos[0], 15);
-        else ubicMap.fitBounds(puntos, { padding: [30, 30], maxZoom: 16 });
-    }, 100);
-}
-
 function ubicAbrirEditor(u) {
     $('#ub_id').val(u ? u.id : 0);
     $('#ub_desc').val(u ? u.descripcion : '');
@@ -1913,7 +1963,6 @@ function ubicAviso(titulo, texto, tipo) {
 
 $(document).ready(function () {
     ubicCargar();
-    $('#point_x, #point_y').on('change', ubicPintarMapa);
 
     if (!UBIC_EDITABLE) return;
 
@@ -2307,6 +2356,7 @@ $(document).ready(function () {
             processData: false,         
             success: function (response) {
                 var nuevo_id = parseInt(response, 10);
+                fichaMarcarGuardada();
                 $.confirm({
                     title: 'Éxito',
                     content: 'Los datos se guardaron correctamente',
@@ -2372,6 +2422,7 @@ function eliminar() {
         cache: false,             
         processData: false,         
         success: function () {
+            fichaMarcarGuardada();
             $.confirm({
                 title: 'Eliminado',
                 content: 'La iniciativa ha sido eliminada correctamente',
@@ -2403,27 +2454,863 @@ function eliminar() {
     });
 }
 
+// ============================================================
+// Advertencia de cambios no guardados (Volver, enlaces, recargar o cerrar la pestaña)
+// Solo se desactiva cuando la ficha se guarda o se elimina con éxito.
+// Los editores de ubicaciones, financiamiento y gasto no cuentan: se guardan de inmediato.
+// ============================================================
+var fichaModificada = false;
+var fichaGuardada   = false;
+
+function fichaMarcarGuardada() { fichaGuardada = true; }
+
 <?php if (!$solo_lectura): ?>
-// Advertencia de cambios no guardados
-(function () {
-    var formularioModificado = false;
-    var guardando = false;
+$('#form1').on('change input', 'input, select, textarea', function () {
+    if ($(this).closest('#ubicEditor, #finEditor, #gasEditor').length) return;
+    fichaModificada  = true;
+    fichaGuardada    = false;
+});
 
-    $('#form1 input, #form1 select, #form1 textarea').not('#ubicEditor input, #finEditor input, #finEditor select').on('change input', function () {
-        formularioModificado = true;
-    });
-    $(document).on('ajaxSuccess', function () { guardando = true; });
-    $('#btsend').on('click', function () { guardando = true; });
-
-    window.addEventListener('beforeunload', function (e) {
-        if (formularioModificado && !guardando) {
-            e.preventDefault();
-            e.returnValue = '';
-        }
-    });
-})();
+window.addEventListener('beforeunload', function (e) {
+    if (fichaModificada && !fichaGuardada) {
+        e.preventDefault();
+        e.returnValue = '';
+    }
+});
 <?php endif; ?>
 </script>
+
+<?php if (!$es_nuevo): ?>
+<script>
+<?php
+// Datos que se muestran en la ficha pero no están en el formulario (tarjetas, acciones, auditoría)
+$xl_acciones = [];
+foreach ($acciones as $a) {
+    $si = semestre_idx($a['inicio']);
+    $sf = semestre_idx($a['fin']);
+    if ($si === null) $si = $sf;
+    if ($sf === null) $sf = $si;
+    $xl_acciones[] = [
+        'estado'      => trim((string) ($a['estado'] ?? '')),
+        'nombre'      => (string) $a['nombre_accion'],
+        'verificador' => (string) ($a['verificador'] ?? ''),
+        'inicio'      => fecha_cl($a['inicio']),
+        'fin'         => fecha_cl($a['fin']),
+        'inicio_iso'  => (string) ($a['inicio'] ?? ''),
+        'fin_iso'     => (string) ($a['fin'] ?? ''),
+        'si'          => $si,
+        'sf'          => $sf,
+    ];
+}
+$xl_gantt = [];
+foreach ($gantt_anos as $ano => $sems) {
+    $xl_gantt[] = ['ano' => (int) $ano, 'sems' => array_map('intval', $sems)];
+}
+$xl_accion_actual = null;
+if ($acciones_en_proceso) {
+    $xl_accion_actual = [
+        'nombre' => (string) $acciones_en_proceso[0]['nombre_accion'],
+        'inicio' => fecha_cl($acciones_en_proceso[0]['inicio']),
+        'fin'    => fecha_cl($acciones_en_proceso[0]['fin']),
+        'n_mas'  => count($acciones_en_proceso) - 1,
+    ];
+}
+$XL_SERVIDOR = [
+    'iniciativa'     => [
+        'numero'      => ($row['numero'] ?? '') === '' ? '' : (int) $row['numero'],
+        'codigo'      => $codigo_acciones,
+        'nombre'      => (string) ($row['nombre_iniciativa'] ?? ''),
+        'instrumento' => (string) ($row['instrumento_de_origen'] ?? ''),
+    ],
+    'tarjetas'       => ['etapa' => (string) ($row['etapa_actual'] ?? ''), 'accion' => $xl_accion_actual],
+    'codigoAcciones' => $codigo_acciones,
+    'acciones'       => $xl_acciones,
+    'gantt'          => $xl_gantt,
+    'auditoria'      => [
+        'creado'      => !empty($row['proyectos_created']) ? date('d/m/Y H:i', strtotime($row['proyectos_created'])) : '',
+        'actualizado' => !empty($row['proyectos_updated']) ? date('d/m/Y H:i', strtotime($row['proyectos_updated'])) : '',
+        'usuario'     => (string) ($row['proyectos_user'] ?? ''),
+    ],
+];
+?>
+var FICHA_XL_SERVIDOR = <?php echo json_encode($XL_SERVIDOR, JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+
+// ============================================================
+// Exportar ficha a Excel (ExcelJS)
+// Reproduce la distribución de la ficha en una grilla de 12 columnas
+// (igual que Bootstrap: col-md-6 = 6 columnas, col-md-3 = 3, etc.).
+// fichaConstruirExcel() solo arma el libro a partir de los datos;
+// fichaRecolectarDatos() (más abajo) los toma de la pantalla.
+// ============================================================
+function fichaConstruirExcel(ExcelJS, D) {
+    var C = {
+        azul: '023047', azul2: '1A5276', naranjo: 'F0A500', amarillo: 'FFF3C4', amarilloBorde: 'E0A800',
+        cafe: '5C4300', label: '495057', gris: '6C757D', borde: 'CED4DA', bordeSuave: 'DEE2E6',
+        cabTabla: 'CFE2FF', subtotal: 'F8F9FA', total: 'EAF0FB', totalBorde: 'B8CFE8', blanco: 'FFFFFF'
+    };
+    var ESTADOS = {
+        'Programada': { fondo: '4472C4', texto: 'FFFFFF' },
+        'En proceso': { fondo: 'E0A800', texto: '3D2E00' },
+        'Realizada':  { fondo: '2E9E5B', texto: 'FFFFFF' }
+    };
+    var SIN_ESTADO = { fondo: 'E9ECEF', texto: '6C757D' };
+    var NCOL = 12, ANCHO_COL = 11, GANTT_COL0 = 13, ANCHO_SEM = 5;
+
+    function argb(hex) { return 'FF' + hex; }
+    function relleno(hex) { return { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(hex) } }; }
+    function linea(hex, estilo) { return { style: estilo || 'thin', color: { argb: argb(hex) } }; }
+    function vacio(v) { return v === null || v === undefined || v === ''; }
+
+    var wb = new ExcelJS.Workbook();
+    wb.creator = 'Fulltrust Software';
+    wb.created = new Date();
+
+    var ws = wb.addWorksheet('Ficha', {
+        views: [{ showGridLines: false }],
+        properties: { defaultRowHeight: 15 },
+        pageSetup: {
+            paperSize: 1, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+            horizontalCentered: true,
+            margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 }
+        },
+        headerFooter: { oddFooter: '&C&8Página &P de &N' }
+    });
+
+    var nSem = 0;
+    (D.gantt || []).forEach(function (g) { nSem += g.sems.length; });
+    var cols = [];
+    for (var i = 0; i < NCOL; i++) cols.push({ width: ANCHO_COL });
+    for (var j = 0; j < nSem; j++) cols.push({ width: ANCHO_SEM });
+    ws.columns = cols;
+
+    var r = 1;
+
+    function unir(r1, c1, r2, c2) { if (r2 > r1 || c2 > c1) ws.mergeCells(r1, c1, r2, c2); }
+    function alto(h) { ws.getRow(r).height = h; }
+    function espacio(h) { alto(h); r++; }
+
+    // Cantidad aproximada de líneas que ocupa un texto en un ancho de "span" columnas
+    function lineas(txt, span, anchoCol) {
+        var cap = Math.max(1, Math.floor(span * (anchoCol || ANCHO_COL) * 1.05));
+        return String(txt == null ? '' : txt).split('\n').reduce(function (s, p) {
+            return s + Math.max(1, Math.ceil(p.length / cap));
+        }, 0);
+    }
+
+    // Bordes a todas las celdas de un rango (Excel no los toma de la celda principal de una combinación)
+    function bordes(r1, c1, r2, c2, b) {
+        for (var y = r1; y <= r2; y++) for (var x = c1; x <= c2; x++) ws.getCell(y, x).border = b;
+    }
+    function rellenar(r1, c1, r2, c2, hex) {
+        for (var y = r1; y <= r2; y++) for (var x = c1; x <= c2; x++) ws.getCell(y, x).fill = relleno(hex);
+    }
+
+    // ---------- Título
+    function titulo() {
+        unir(r, 1, r, NCOL);
+        var c = ws.getCell(r, 1);
+        c.value = 'FICHA DE INICIATIVA';
+        c.font = { bold: true, size: 16, color: { argb: argb(C.azul) } };
+        alto(26); r++;
+
+        unir(r, 1, r, NCOL);
+        c = ws.getCell(r, 1);
+        c.value = (D.codigo ? D.codigo + ' - ' : '') + (D.nombre || '');
+        c.font = { bold: true, size: 12, color: { argb: argb(C.azul2) } };
+        c.alignment = { wrapText: true, vertical: 'top' };
+        alto(Math.max(18, lineas(c.value, NCOL, ANCHO_COL * 0.85) * 16 + 2)); r++;
+
+        unir(r, 1, r, NCOL);
+        c = ws.getCell(r, 1);
+        c.value = 'Exportado el ' + D.exportado;
+        c.font = { size: 9, italic: true, color: { argb: argb(C.gris) } };
+        r++;
+    }
+
+    // ---------- Tarjetas de información (Etapa actual / Acción actual)
+    function tarjetas() {
+        espacio(8);
+        var defs = [
+            { c1: 1, c2: 6, fondo: 'E8F4F8', borde: '4A8ECD', titulo: 'ETAPA ACTUAL',
+              texto: D.tarjetas.etapa || 'Sin etapa asignada', vacio: !D.tarjetas.etapa, detalle: '' },
+            { c1: 7, c2: 12, fondo: 'FFF8E1', borde: 'E0A800', titulo: 'ACCIÓN ACTUAL',
+              texto: D.tarjetas.accion ? D.tarjetas.accion.nombre : 'Sin acciones en proceso',
+              vacio: !D.tarjetas.accion,
+              detalle: D.tarjetas.accion
+                ? D.tarjetas.accion.inicio + ' al ' + D.tarjetas.accion.fin +
+                  (D.tarjetas.accion.n_mas > 0 ? '   ·   +' + D.tarjetas.accion.n_mas + (D.tarjetas.accion.n_mas === 1 ? ' otra acción' : ' otras acciones') + ' en proceso' : '')
+                : '' }
+        ];
+        var rT = r, rV = r + 1, rD = r + 2, maxL = 1;
+        defs.forEach(function (d) {
+            var span = d.c2 - d.c1 + 1;
+            maxL = Math.max(maxL, lineas(d.texto, span, ANCHO_COL * 0.8));
+            unir(rT, d.c1, rT, d.c2); unir(rV, d.c1, rV, d.c2); unir(rD, d.c1, rD, d.c2);
+            rellenar(rT, d.c1, rD, d.c2, d.fondo);
+            for (var y = rT; y <= rD; y++) ws.getCell(y, d.c1).border = { left: linea(d.borde, 'thick') };
+
+            var t = ws.getCell(rT, d.c1);
+            t.value = d.titulo;
+            t.font = { bold: true, size: 8, color: { argb: argb(C.gris) } };
+            t.alignment = { vertical: 'bottom', indent: 1 };
+
+            var v = ws.getCell(rV, d.c1);
+            v.value = d.texto;
+            v.font = d.vacio ? { size: 12, color: { argb: 'FF868E96' } } : { bold: true, size: 13, color: { argb: argb(C.azul) } };
+            v.alignment = { wrapText: true, vertical: 'top', indent: 1 };
+
+            var dt = ws.getCell(rD, d.c1);
+            dt.value = d.detalle;
+            dt.font = { size: 9, color: { argb: argb(C.gris) } };
+            dt.alignment = { vertical: 'top', indent: 1 };
+        });
+        ws.getRow(rT).height = 22;
+        ws.getRow(rV).height = Math.max(22, maxL * 18 + 4);
+        ws.getRow(rD).height = 20;
+        r += 3;
+    }
+
+    // ---------- Título de sección (barra azul) y subsección (barra amarilla)
+    function seccion(texto) {
+        espacio(14);
+        unir(r, 1, r, NCOL);
+        rellenar(r, 1, r, NCOL, C.azul);
+        var c = ws.getCell(r, 1);
+        c.value = texto;
+        c.font = { bold: true, size: 12, color: { argb: argb(C.blanco) } };
+        c.alignment = { vertical: 'middle', indent: 1 };
+        c.border = { left: linea(C.naranjo, 'thick') };
+        alto(26); r++;
+        espacio(6);
+    }
+    function subseccion(texto) {
+        espacio(10);
+        unir(r, 1, r, NCOL);
+        rellenar(r, 1, r, NCOL, C.amarillo);
+        var c = ws.getCell(r, 1);
+        c.value = texto.toUpperCase();
+        c.font = { bold: true, size: 10, color: { argb: argb(C.cafe) } };
+        c.alignment = { vertical: 'middle', indent: 1 };
+        c.border = { left: linea(C.amarilloBorde, 'thick') };
+        alto(20); r++;
+        espacio(4);
+    }
+
+    // ---------- Fila de campos: etiqueta arriba, valor abajo (como en la ficha)
+    // f: [id, etiqueta, span, formato]   formato: undefined | 'num' | 'entero' | 'total'
+    function campos(lista) {
+        var col = 1, rL = r, rV = r + 1, maxL = 1;
+        lista.forEach(function (f) {
+            var id = f[0], etq = f[1], span = f[2], fmt = f[3];
+            var c2 = col + span - 1;
+            var val = (D.campos[id] === undefined) ? '' : D.campos[id];
+
+            unir(rL, col, rL, c2);
+            var l = ws.getCell(rL, col);
+            l.value = etq;
+            l.font = { bold: true, size: 9, color: { argb: argb(C.label) } };
+            l.alignment = { vertical: 'bottom', wrapText: true };
+
+            unir(rV, col, rV, c2);
+            bordes(rV, col, rV, c2, { top: linea(C.borde), left: linea(C.borde), bottom: linea(C.borde), right: linea(C.borde) });
+            var v = ws.getCell(rV, col);
+            var esNum = (fmt === 'num' || fmt === 'total' || fmt === 'entero' || fmt === 'totalEntero') && typeof val === 'number';
+            v.value = vacio(val) ? null : val;
+            var esTotal = (fmt === 'total' || fmt === 'totalEntero');
+            v.font = { size: 10, bold: esTotal, color: { argb: 'FF212529' } };
+            v.alignment = { vertical: 'top', wrapText: true, horizontal: esNum ? 'right' : 'left' };
+            if (esNum) v.numFmt = (fmt === 'entero' || fmt === 'totalEntero') ? '0' : '#,##0.00';
+            if (esTotal) rellenar(rV, col, rV, c2, 'F8F9FA');
+
+            if (!esNum) maxL = Math.max(maxL, lineas(val, span));
+            col = c2 + 1;
+        });
+        ws.getRow(rL).height = 16;
+        ws.getRow(rV).height = Math.max(20, maxL * 13 + 6);
+        r += 2;
+        espacio(6);
+    }
+
+    // ---------- Tabla con encabezado azul claro
+    // cab: [{t, span, align}]   filas: [{celdas:[{v, align, numFmt, bold}], tipo:'subtotal'|'total'}]
+    function tabla(cab, filas, colIni) {
+        colIni = colIni || 1;
+        var col = colIni;
+        cab.forEach(function (h) {
+            var c2 = col + h.span - 1;
+            unir(r, col, r, c2);
+            rellenar(r, col, r, c2, C.cabTabla);
+            bordes(r, col, r, c2, { bottom: linea('9EC5FE') });
+            var c = ws.getCell(r, col);
+            c.value = h.t;
+            c.font = { bold: true, size: 9, color: { argb: argb(C.azul) } };
+            c.alignment = { vertical: 'middle', horizontal: h.align || 'left', indent: h.align === 'right' ? 0 : 1 };
+            h._c1 = col; h._c2 = c2;
+            col = c2 + 1;
+        });
+        alto(20); r++;
+
+        filas.forEach(function (f) {
+            var maxL = 1;
+            cab.forEach(function (h, i) {
+                var cel = f.celdas[i] || { v: '' };
+                unir(r, h._c1, r, h._c2);
+                var c = ws.getCell(r, h._c1);
+                c.value = vacio(cel.v) ? null : cel.v;
+                c.font = { size: 10, bold: !!cel.bold || f.tipo === 'total', italic: f.tipo === 'subtotal',
+                           color: { argb: argb(f.tipo === 'total' ? C.azul : (f.tipo === 'subtotal' ? C.label : '212529')) } };
+                c.alignment = { vertical: 'top', wrapText: true, horizontal: cel.align || h.align || 'left', indent: (cel.align || h.align) === 'right' ? 0 : 1 };
+                if (cel.numFmt) c.numFmt = cel.numFmt;
+                if (typeof cel.v === 'string') maxL = Math.max(maxL, lineas(cel.v, h._c2 - h._c1 + 1));
+                var b = { bottom: linea(C.bordeSuave) };
+                if (f.tipo === 'total') b.top = linea(C.totalBorde, 'medium');
+                bordes(r, h._c1, r, h._c2, b);
+                if (f.tipo === 'subtotal') rellenar(r, h._c1, r, h._c2, C.subtotal);
+                if (f.tipo === 'total') rellenar(r, h._c1, r, h._c2, C.total);
+            });
+            alto(Math.max(18, maxL * 13 + 6)); r++;
+        });
+    }
+
+    function nota(texto) {
+        unir(r, 1, r, NCOL);
+        var c = ws.getCell(r, 1);
+        c.value = texto;
+        c.font = { size: 9, italic: true, color: { argb: argb(C.gris) } };
+        c.alignment = { wrapText: true, vertical: 'top' };
+        alto(Math.max(16, lineas(texto, NCOL) * 12 + 4)); r++;
+    }
+
+    // ---------- Fuentes por etapa (financiamiento y gasto): agrupadas, con subtotales y total
+    function tablaEtapas(lista, vacioTxt) {
+        if (!lista.length) { nota(vacioTxt); return; }
+        var grupos = [];
+        lista.forEach(function (f) {
+            var g = grupos.length ? grupos[grupos.length - 1] : null;
+            if (!g || String(g.etapa) !== String(f.etapa)) { g = { etapa: f.etapa, filas: [], total: 0 }; grupos.push(g); }
+            g.filas.push(f);
+            g.total += parseFloat(f.monto) || 0;
+        });
+        var filas = [], total = 0;
+        grupos.forEach(function (g) {
+            g.filas.forEach(function (f, i) {
+                filas.push({ celdas: [
+                    { v: i === 0 ? D.nombreEtapa(g.etapa) : '', bold: true },
+                    { v: parseFloat(f.monto) || 0, numFmt: '#,##0' },
+                    { v: f.fuente || '' }
+                ] });
+            });
+            if (g.filas.length > 1) {
+                filas.push({ tipo: 'subtotal', celdas: [
+                    { v: 'Subtotal ' + D.nombreEtapa(g.etapa), align: 'right' },
+                    { v: g.total, numFmt: '#,##0' },
+                    { v: '' }
+                ] });
+            }
+            total += g.total;
+        });
+        filas.push({ tipo: 'total', celdas: [{ v: 'Total', align: 'right' }, { v: total, numFmt: '#,##0' }, { v: '' }] });
+        tabla([{ t: 'ETAPA', span: 4 }, { t: 'MONTO M$', span: 3, align: 'right' }, { t: 'FUENTE', span: 5 }], filas);
+    }
+
+    // =========================================================
+    // Contenido
+    // =========================================================
+    titulo();
+    tarjetas();
+
+    seccion('INICIATIVA');
+    campos([['numero', 'N°', 2, 'entero'], ['codigo', 'Código', 2], ['codigo_idi', 'IDI / BIP', 4], ['seleccionada_pm_sjm', 'Preseleccionada Plan Maestro SJM', 4]]);
+    campos([['nombre_iniciativa', 'Nombre de la iniciativa', 8], ['tipo_de_inversion', 'Tipo de brecha', 4]]);
+
+    seccion('DESCRIPCIÓN');
+    campos([['n_inst', 'Instrumento de origen', 8], ['cod_tipo', 'Tipología de iniciativa', 4]]);
+    campos([['descripcion', 'Descripción', 12]]);
+    campos([['eje_estrategico', 'Eje estratégico', 6], ['objetivo_estrategico', 'Objetivo estratégico', 6]]);
+    campos([['utr', 'Unidad Técnica Responsable (UTR)', 12]]);
+    campos([['cod_sector', 'Sector SNI', 6], ['cod_subsector', 'Subsector SNI', 6]]);
+
+    seccion('BRECHAS');
+    campos([['brecha_principal', 'Brecha principal', 6], ['atributo_al_que_responde', 'Atributo al que responde', 6]]);
+    campos([['brecha_especifica', 'Brecha específica', 12]]);
+
+    seccion('EMPLAZAMIENTO');
+    campos([['localizacion', 'Alcance', 4], ['localizacion_2', 'Localización', 8]]);
+
+    // Localidades: grilla de 4 por fila, con casilla marcada o vacía
+    subseccion('Localidades cubiertas');
+    (function () {
+        var POR_FILA = 4, SPAN = NCOL / POR_FILA, loc = D.localidades;
+        var r0 = r;
+        for (var i = 0; i < loc.length; i += POR_FILA) {
+            for (var k = 0; k < POR_FILA; k++) {
+                var c1 = 1 + k * SPAN;
+                unir(r, c1, r, c1 + SPAN - 1);
+                var l = loc[i + k];
+                if (!l) continue;
+                var c = ws.getCell(r, c1);
+                c.value = (l.marcada ? '☑ ' : '☐ ') + l.nombre;
+                c.font = l.marcada ? { size: 10, bold: true, color: { argb: argb(C.azul) } } : { size: 10, color: { argb: 'FF868E96' } };
+                c.alignment = { vertical: 'middle', indent: 1 };
+            }
+            alto(18); r++;
+        }
+        rellenar(r0, 1, r - 1, NCOL, 'F8F9FA');
+        for (var y = r0; y < r; y++) {
+            ws.getCell(y, 1).border = Object.assign({}, ws.getCell(y, 1).border, { left: linea('E0E0E0') });
+            ws.getCell(y, NCOL).border = Object.assign({}, ws.getCell(y, NCOL).border, { right: linea('E0E0E0') });
+        }
+        for (var x = 1; x <= NCOL; x++) {
+            ws.getCell(r0, x).border = Object.assign({}, ws.getCell(r0, x).border, { top: linea('E0E0E0') });
+            ws.getCell(r - 1, x).border = Object.assign({}, ws.getCell(r - 1, x).border, { bottom: linea('E0E0E0') });
+        }
+        espacio(8);
+    })();
+
+    campos([['point_x', 'Latitud', 6], ['point_y', 'Longitud', 6]]);
+
+    subseccion('Ubicaciones adicionales');
+    if (!D.ubicaciones.length) {
+        nota('Esta iniciativa no tiene ubicaciones adicionales.');
+    } else {
+        tabla(
+            [{ t: 'N°', span: 1, align: 'center' }, { t: 'DESCRIPCIÓN', span: 7 }, { t: 'LATITUD', span: 2 }, { t: 'LONGITUD', span: 2 }],
+            D.ubicaciones.map(function (u, i) {
+                return { celdas: [{ v: i + 1, align: 'center', bold: true }, { v: u.descripcion || '' }, { v: String(u.latitud || '') }, { v: String(u.longitud || '') }] };
+            })
+        );
+    }
+
+    subseccion('Mapa de ubicaciones');
+    if (D.mapa && D.mapa.dataUrl) {
+        var anchoPx = Math.round(NCOL * (ANCHO_COL * 7 + 5));
+        var altoPx  = Math.round(D.mapa.h * anchoPx / D.mapa.w);
+        var filasImg = Math.ceil(altoPx / 20);
+        var img = wb.addImage({ base64: D.mapa.dataUrl, extension: 'png' });
+        ws.addImage(img, { tl: { col: 0, row: r - 1 }, ext: { width: anchoPx, height: altoPx }, editAs: 'oneCell' });
+        for (var q = 0; q < filasImg; q++) espacio(15);
+    } else {
+        nota('Sin ubicaciones para mostrar en el mapa.');
+    }
+    nota('Pin azul: ubicación principal.   Círculos numerados: ubicaciones adicionales (mismo N° que la tabla).' +
+         (D.localidadesTxt ? '\nLocalidades: ' + D.localidadesTxt : ''));
+
+    seccion('FINANCIAMIENTO');
+    subseccion('Meta física');
+    campos([['indicador_2', 'Indicador', 6], ['unidad_de_medida', 'Unidad', 2], ['cantidad_proyectada', 'Cantidad proyectada', 2, 'num'], ['cantidad_realizada', 'Cantidad realizada', 2, 'num']]);
+
+    // Avance de la meta física: texto + porcentaje + barra de 12 celdas
+    (function () {
+        var m = D.meta;
+        unir(r, 1, r, NCOL);
+        var l = ws.getCell(r, 1);
+        l.value = 'Avance de la meta física';
+        l.font = { bold: true, size: 9, color: { argb: argb(C.label) } };
+        alto(16); r++;
+
+        var rT = r, rB = r + 1;
+        unir(rT, 1, rT, 9); unir(rT, 10, rT, NCOL);
+        var t = ws.getCell(rT, 1), p = ws.getCell(rT, 10);
+        var colorBarra = 'E9ECEF', llenas = 0;
+        if (m.proy === null || m.proy <= 0) {
+            t.value = 'Ingrese la cantidad proyectada para calcular el avance.';
+            p.value = '-';
+        } else {
+            var pct = m.real / m.proy * 100;
+            var fmt = function (n) { return n.toLocaleString('es-CL', { maximumFractionDigits: 2 }); };
+            t.value = { richText: [
+                { text: 'Realizado: ', font: { size: 10, color: { argb: argb(C.label) } } },
+                { text: fmt(m.real), font: { size: 10, bold: true } },
+                { text: ' de ', font: { size: 10, color: { argb: argb(C.label) } } },
+                { text: fmt(m.proy), font: { size: 10, bold: true } },
+                { text: m.uni ? ' ' + m.uni : '', font: { size: 10, color: { argb: argb(C.label) } } }
+            ] };
+            p.value = pct / 100;
+            p.numFmt = '0.0%';
+            colorBarra = pct >= 100 ? '2E9E5B' : (pct >= 50 ? '2A81CB' : 'E8743B');
+            llenas = Math.round(Math.max(0, Math.min(100, pct)) / 100 * NCOL);
+        }
+        t.alignment = { vertical: 'middle', indent: 1 };
+        p.font = { bold: true, size: 16, color: { argb: argb(C.azul) } };
+        p.alignment = { vertical: 'middle', horizontal: 'right' };
+        ws.getRow(rT).height = 26;
+        for (var x = 1; x <= NCOL; x++) ws.getCell(rB, x).fill = relleno(x <= llenas ? colorBarra : 'E9ECEF');
+        ws.getRow(rB).height = 10;
+        r += 2;
+        espacio(6);
+    })();
+
+    subseccion('Costo por etapa (M$)');
+    campos([['costos_perfil_prefactibilidad', 'M$ Prefactibilidad', 3, 'num'], ['costos_diseno', 'M$ Diseño', 3, 'num'], ['costos_ejecucion', 'M$ Ejecución', 3, 'num'], ['suma_costo_total', 'M$ TOTAL', 3, 'total']]);
+    campos([['costo_unitario_ejecucion', 'Valor unidad ejecución M$', 4, 'num'], ['origen_del_calculo_de_costos', 'Origen del cálculo de costos', 8]]);
+
+    subseccion('Fuente de financiamiento por etapa (M$)');
+    tablaEtapas(D.fin, 'Esta iniciativa no tiene fuentes de financiamiento registradas.');
+
+    subseccion('Gasto efectivo por etapa (M$)');
+    campos([['gasto_perfil_prefactibilidad', 'Gasto Prefactibilidad', 3, 'num'], ['gasto_diseno', 'Gasto Diseño', 3, 'num'], ['gasto_ejecucion', 'Gasto Ejecución', 3, 'num'], ['gasto_total', 'Gasto TOTAL', 3, 'total']]);
+
+    subseccion('Fuente de financiamiento del gasto por etapa (M$)');
+    tablaEtapas(D.gas, 'Esta iniciativa no tiene gastos por etapa registrados.');
+
+    seccion('MANTENCIÓN');
+    campos([['responsable_del_mantenimiento', 'Responsable', 6], ['financiamiento_del_mantenimiento', 'Financiamiento', 6]]);
+
+    seccion('CRONOGRAMA (AÑOS)');
+    campos([['inicio', 'Inicio', 3, 'entero'], ['termino', 'Término', 3, 'entero'], ['plazos_ejecucion_anos', 'Plazo de ejecución (años)', 3, 'entero'], ['total_anos', 'Total (años)', 3, 'totalEntero']]);
+
+    seccion('ESTADO');
+    campos([['cod_etapa_actual', 'Etapa actual', 6], ['cod_actividad_actual', 'Actividad actual (proceso)', 6]]);
+    campos([['proyectos_status', 'Visible en el mapa', 6]]);
+
+    // Auditoría
+    (function () {
+        var a = D.auditoria, partes = [];
+        if (a.creado)     partes.push('Creado: ' + a.creado);
+        if (a.actualizado) partes.push('Última actualización: ' + a.actualizado);
+        if (a.usuario)    partes.push('Modificado por: ' + a.usuario);
+        if (!partes.length) return;
+        espacio(10);
+        for (var x = 1; x <= NCOL; x++) ws.getCell(r, x).border = { top: linea(C.bordeSuave) };
+        nota(partes.join('     |     '));
+    })();
+
+    // ---------- Acciones de la iniciativa (tabla + Gantt semestral)
+    seccion('ACCIONES DE LA INICIATIVA');
+    if (!D.codigoAcciones) {
+        nota('La iniciativa no tiene código, por lo que no tiene acciones registradas.');
+    } else if (!D.acciones.length) {
+        nota('Esta iniciativa no tiene acciones registradas.');
+    } else {
+        var rH1 = r, rH2 = r + 1;
+        var cabs = [{ t: 'ESTADO', c1: 1, c2: 2, al: 'center' }, { t: 'ACCIÓN', c1: 3, c2: 8, al: 'left' },
+                    { t: 'INICIO', c1: 9, c2: 10, al: 'center' }, { t: 'FIN', c1: 11, c2: 12, al: 'center' }];
+        cabs.forEach(function (h) {
+            unir(rH1, h.c1, rH2, h.c2);
+            var c = ws.getCell(rH1, h.c1);
+            c.value = h.t;
+            c.font = { bold: true, size: 9, color: { argb: argb(C.azul) } };
+            c.alignment = { vertical: 'middle', horizontal: h.al, indent: h.al === 'left' ? 1 : 0 };
+        });
+        var colSem = {}, cc = GANTT_COL0;
+        D.gantt.forEach(function (g) {
+            unir(rH1, cc, rH1, cc + g.sems.length - 1);
+            var c = ws.getCell(rH1, cc);
+            c.value = g.ano;
+            c.font = { bold: true, size: 9, color: { argb: argb(C.azul) } };
+            c.alignment = { horizontal: 'center', vertical: 'middle' };
+            g.sems.forEach(function (s) {
+                var cs = ws.getCell(rH2, cc);
+                cs.value = 'S' + ((s % 2) + 1);
+                cs.font = { bold: true, size: 8, color: { argb: argb(C.azul) } };
+                cs.alignment = { horizontal: 'center', vertical: 'middle' };
+                colSem[s] = cc;
+                cc++;
+            });
+        });
+        var ultCol = cc - 1 < NCOL ? NCOL : cc - 1;
+        rellenar(rH1, 1, rH2, ultCol, C.cabTabla);
+        for (var x = GANTT_COL0; x <= ultCol; x++) {
+            ws.getCell(rH1, x).border = { left: linea(C.blanco), bottom: linea(C.blanco) };
+            ws.getCell(rH2, x).border = { left: linea(C.blanco) };
+        }
+        ws.getRow(rH1).height = 18; ws.getRow(rH2).height = 16;
+        r += 2;
+
+        D.acciones.forEach(function (a) {
+            var est = ESTADOS[a.estado] || SIN_ESTADO;
+
+            unir(r, 1, r, 2);
+            var ce = ws.getCell(r, 1);
+            ce.value = a.estado || 'Sin estado';
+            ce.font = { bold: true, size: 9, color: { argb: argb(est.texto) } };
+            ce.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+            rellenar(r, 1, r, 2, est.fondo);
+            ws.getCell(r, 1).border = { top: linea(C.blanco, 'medium'), bottom: linea(C.blanco, 'medium'), left: linea(C.blanco, 'medium') };
+            ws.getCell(r, 2).border = { top: linea(C.blanco, 'medium'), bottom: linea(C.blanco, 'medium'), right: linea(C.blanco, 'medium') };
+
+            unir(r, 3, r, 8);
+            var ca = ws.getCell(r, 3);
+            var rich = [{ text: a.nombre || '', font: { size: 10, color: { argb: 'FF212529' } } }];
+            if (a.verificador) rich.push({ text: '\n✔ ' + a.verificador, font: { size: 8, color: { argb: argb(C.gris) } } });
+            ca.value = { richText: rich };
+            ca.alignment = { vertical: 'middle', wrapText: true, indent: 1 };
+
+            unir(r, 9, r, 10); unir(r, 11, r, 12);
+            [[9, a.inicio], [11, a.fin]].forEach(function (p) {
+                var c = ws.getCell(r, p[0]);
+                c.value = p[1];
+                c.font = { size: 10 };
+                c.alignment = { horizontal: 'center', vertical: 'middle' };
+            });
+
+            for (var x = 3; x <= ultCol; x++) {
+                var bx = { bottom: linea(C.bordeSuave) };
+                if (x >= GANTT_COL0) bx.left = linea('EEF1F5');
+                ws.getCell(r, x).border = bx;
+            }
+            if (a.si !== null && a.sf !== null) {
+                for (var s = a.si; s <= a.sf; s++) {
+                    if (colSem[s]) ws.getCell(r, colSem[s]).fill = relleno(est.fondo === SIN_ESTADO.fondo ? 'ADB5BD' : est.fondo);
+                }
+            }
+            var nl = lineas(a.nombre, 6) + (a.verificador ? lineas(a.verificador, 6, ANCHO_COL * 1.25) : 0);
+            alto(Math.max(22, nl * 13 + 8)); r++;
+        });
+        espacio(4);
+        nota('S1 = enero a junio, S2 = julio a diciembre. La barra marca los semestres que toca la acción entre su inicio y su fin.');
+    }
+
+    ws.pageSetup.printArea = 'A1:' + ws.getColumn(Math.max(NCOL, GANTT_COL0 - 1 + nSem)).letter + (r - 1);
+    return wb;
+}
+
+
+
+// Toma los datos tal como se ven en pantalla (incluye cambios aún no guardados, igual que el PDF)
+function fichaRecolectarDatos() {
+    function txt(id)   { return $.trim($('#' + id).val() || ''); }
+    function sel(id)   { var $s = $('#' + id); return ($s.val() === '' || $s.val() == null) ? '' : $.trim($s.find('option:selected').text()); }
+    function num(id)   { var n = parseMonto($('#' + id).val()); return n === null ? '' : n; }
+    function ent(id)   { var n = parseInt($('#' + id).val(), 10); return isNaN(n) ? '' : n; }
+    function coord(id) { var n = parseCoord($('#' + id).val()); return n === null ? '' : n; }
+
+    var campos = {};
+    ['codigo', 'codigo_idi', 'nombre_iniciativa', 'tipo_de_inversion', 'descripcion', 'eje_estrategico',
+     'objetivo_estrategico', 'utr', 'brecha_principal', 'atributo_al_que_responde', 'brecha_especifica',
+     'localizacion', 'localizacion_2', 'indicador_2', 'unidad_de_medida', 'origen_del_calculo_de_costos',
+     'responsable_del_mantenimiento', 'financiamiento_del_mantenimiento'].forEach(function (id) { campos[id] = txt(id); });
+    ['seleccionada_pm_sjm', 'n_inst', 'cod_tipo', 'cod_sector', 'cod_subsector',
+     'cod_etapa_actual', 'cod_actividad_actual', 'proyectos_status'].forEach(function (id) { campos[id] = sel(id); });
+    ['cantidad_proyectada', 'cantidad_realizada', 'costos_perfil_prefactibilidad', 'costos_diseno', 'costos_ejecucion',
+     'suma_costo_total', 'costo_unitario_ejecucion', 'gasto_perfil_prefactibilidad', 'gasto_diseno',
+     'gasto_ejecucion', 'gasto_total'].forEach(function (id) { campos[id] = num(id); });
+    ['numero', 'inicio', 'termino', 'plazos_ejecucion_anos'].forEach(function (id) { campos[id] = ent(id); });
+    campos.point_x = coord('point_x');
+    campos.point_y = coord('point_y');
+    var ta = parseInt($.trim($('#total_anos').text()), 10);
+    campos.total_anos = isNaN(ta) ? '' : ta;
+
+    var localidades = [], marcadas = [];
+    $('.chk-localidad').each(function () {
+        var nombre = $.trim($(this).siblings('span').text());
+        localidades.push({ nombre: nombre, marcada: this.checked });
+        if (this.checked) marcadas.push(nombre);
+    });
+
+    var ahora = new Date();
+    var S = FICHA_XL_SERVIDOR;
+    return {
+        codigo: campos.codigo,
+        nombre: campos.nombre_iniciativa,
+        exportado: ahora.toLocaleDateString('es-CL') + ' ' + ahora.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }),
+        tarjetas: S.tarjetas,
+        campos: campos,
+        localidades: localidades,
+        localidadesTxt: marcadas.join(', '),
+        ubicaciones: (typeof ubicLista !== 'undefined') ? ubicLista : [],
+        mapa: null,
+        meta: {
+            proy: parseMonto($('#cantidad_proyectada').val()),
+            real: parseMonto($('#cantidad_realizada').val()) || 0,
+            uni: $.trim($('#unidad_de_medida').val() || '')
+        },
+        fin: (typeof finLista !== 'undefined') ? finLista : [],
+        gas: (typeof gasLista !== 'undefined') ? gasLista : [],
+        nombreEtapa: finNombreEtapa,
+        auditoria: S.auditoria,
+        codigoAcciones: S.codigoAcciones,
+        acciones: S.acciones,
+        gantt: S.gantt
+    };
+}
+
+// Imagen del mapa único (sin los botones de zoom). Si falla, el Excel sale sin imagen.
+async function fichaCapturarMapa() {
+    if (typeof html2canvas === 'undefined' || !$('#miniMapa').is(':visible')) return null;
+    try {
+        var cv = await html2canvas(document.getElementById('miniMapaWrap'), {
+            useCORS: true, scale: 1.5, backgroundColor: '#ffffff', logging: false,
+            ignoreElements: function (el) { return el.classList && el.classList.contains('leaflet-control-container'); }
+        });
+        return { dataUrl: cv.toDataURL('image/png'), w: cv.width, h: cv.height };
+    } catch (e) {
+        console.warn('No se pudo capturar el mapa para el Excel:', e);
+        return null;
+    }
+}
+
+async function exportarFichaExcel() {
+    var btn = document.getElementById('btnExcelFicha');
+    var originalHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generando...';
+
+    try {
+        if (typeof ExcelJS === 'undefined') throw new Error('No se pudo cargar la librería de Excel.');
+
+        var D = fichaRecolectarDatos();
+        D.mapa = await fichaCapturarMapa();
+
+        var wb  = fichaConstruirExcel(ExcelJS, D);
+        var buf = await wb.xlsx.writeBuffer();
+
+        var blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'ficha-' + String(D.nombre || 'iniciativa').substring(0, 50).replace(/[^a-zA-Z0-9]/g, '-') + '.xlsx';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+
+    } catch (e) {
+        console.error(e);
+        $.alert({ title: 'Error', content: 'No se pudo generar el Excel. ' + $('<div>').text(e.message || '').html(), type: 'red', typeAnimated: true });
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+    }
+}
+
+// ============================================================
+// Exportar acciones de la iniciativa a Excel (tabla plana con filtros)
+// Cada fila lleva el N°, código y nombre de la iniciativa a la que pertenece.
+// ============================================================
+function accionesConstruirExcel(ExcelJS, S, exportado) {
+    var I = S.iniciativa;
+    var ESTADOS = {
+        'Programada': { fondo: '4472C4', texto: 'FFFFFF' },
+        'En proceso': { fondo: 'E0A800', texto: '3D2E00' },
+        'Realizada':  { fondo: '2E9E5B', texto: 'FFFFFF' }
+    };
+    var SIN_ESTADO = { fondo: 'E9ECEF', texto: '6C757D' };
+    function argb(h) { return 'FF' + h; }
+    function relleno(h) { return { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(h) } }; }
+    function fecha(iso) {
+        if (!iso) return null;
+        var p = String(iso).split('-');
+        return (p.length === 3) ? new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])) : null;
+    }
+    function lineas(txt, ancho) {
+        return String(txt || '').split('\n').reduce(function (s, p) { return s + Math.max(1, Math.ceil(p.length / ancho)); }, 0);
+    }
+
+    var COLS = [
+        { t: 'N° INICIATIVA',     w: 11, al: 'center' },
+        { t: 'CÓDIGO INICIATIVA', w: 13, al: 'center' },
+        { t: 'INICIATIVA',        w: 40 },
+        { t: 'N°',                w: 5,  al: 'center' },
+        { t: 'ESTADO',            w: 13, al: 'center' },
+        { t: 'ACCIÓN',            w: 50 },
+        { t: 'VERIFICADOR',       w: 40 },
+        { t: 'INICIO',            w: 12, al: 'center' },
+        { t: 'FIN',               w: 12, al: 'center' }
+    ];
+    var FILA_CAB = 6;
+
+    var wb = new ExcelJS.Workbook();
+    wb.creator = 'Fulltrust Software';
+    wb.created = new Date();
+    var ws = wb.addWorksheet('Acciones', {
+        views: [{ state: 'frozen', ySplit: FILA_CAB }],
+        pageSetup: { paperSize: 1, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+                     printTitlesRow: FILA_CAB + ':' + FILA_CAB,
+                     margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } },
+        headerFooter: { oddFooter: '&C&8Página &P de &N' }
+    });
+    ws.columns = COLS.map(function (c) { return { width: c.w }; });
+    var ULT = COLS.length;
+
+    // Encabezado: a qué iniciativa pertenecen
+    function linea(r, valor, font, h) {
+        ws.mergeCells(r, 1, r, ULT);
+        var c = ws.getCell(r, 1);
+        c.value = valor; c.font = font; c.alignment = { vertical: 'middle', wrapText: true };
+        if (h) ws.getRow(r).height = h;
+    }
+    linea(1, 'ACCIONES DE LA INICIATIVA', { bold: true, size: 16, color: { argb: 'FF023047' } }, 26);
+    linea(2, { richText: [
+        { text: 'Iniciativa: ', font: { bold: true, size: 11, color: { argb: 'FF495057' } } },
+        { text: (I.codigo ? I.codigo + ' - ' : '') + (I.nombre || ''), font: { bold: true, size: 12, color: { argb: 'FF1A5276' } } }
+    ] }, null, 20);
+    linea(3, { richText: [
+        { text: 'N°: ', font: { bold: true, size: 10, color: { argb: 'FF495057' } } },
+        { text: String(I.numero || '-'), font: { size: 10 } },
+        { text: '     Instrumento de origen: ', font: { bold: true, size: 10, color: { argb: 'FF495057' } } },
+        { text: I.instrumento || '-', font: { size: 10 } },
+        { text: '     Etapa actual: ', font: { bold: true, size: 10, color: { argb: 'FF495057' } } },
+        { text: S.tarjetas.etapa || '-', font: { size: 10 } }
+    ] }, null, 18);
+    linea(4, 'Exportado el ' + exportado + '   ·   ' + S.acciones.length + (S.acciones.length === 1 ? ' acción' : ' acciones'),
+          { italic: true, size: 9, color: { argb: 'FF6C757D' } }, 16);
+
+    // Cabecera de la tabla
+    COLS.forEach(function (c, i) {
+        var cel = ws.getCell(FILA_CAB, i + 1);
+        cel.value = c.t;
+        cel.font = { bold: true, size: 9, color: { argb: 'FFFFFFFF' } };
+        cel.fill = relleno('023047');
+        cel.alignment = { vertical: 'middle', horizontal: c.al || 'left', wrapText: true };
+        cel.border = { right: { style: 'thin', color: { argb: 'FF1A5276' } } };
+    });
+    ws.getRow(FILA_CAB).height = 28;
+
+    // Filas
+    S.acciones.forEach(function (a, k) {
+        var r = FILA_CAB + 1 + k;
+        var est = ESTADOS[a.estado] || SIN_ESTADO;
+        var vals = [I.numero === '' ? null : I.numero, I.codigo, I.nombre, k + 1, a.estado || 'Sin estado',
+                    a.nombre, a.verificador || null, fecha(a.inicio_iso), fecha(a.fin_iso)];
+        vals.forEach(function (v, i) {
+            var cel = ws.getCell(r, i + 1);
+            cel.value = v;
+            cel.font = { size: 10 };
+            cel.alignment = { vertical: 'top', wrapText: true, horizontal: COLS[i].al || 'left' };
+            cel.border = { bottom: { style: 'thin', color: { argb: 'FFDEE2E6' } } };
+            if (k % 2 === 1) cel.fill = relleno('F8F9FA');
+        });
+        ws.getCell(r, 8).numFmt = 'dd/mm/yyyy';
+        ws.getCell(r, 9).numFmt = 'dd/mm/yyyy';
+        var ce = ws.getCell(r, 5);
+        ce.fill = relleno(est.fondo);
+        ce.font = { bold: true, size: 9, color: { argb: argb(est.texto) } };
+        ce.alignment = { vertical: 'middle', horizontal: 'center' };
+        ws.getRow(r).height = Math.max(18, Math.max(lineas(a.nombre, 50), lineas(a.verificador, 40), lineas(I.nombre, 40)) * 13 + 5);
+    });
+
+    ws.autoFilter = { from: { row: FILA_CAB, column: 1 }, to: { row: FILA_CAB + Math.max(1, S.acciones.length), column: ULT } };
+    return wb;
+}
+
+async function exportarAccionesExcel() {
+    var btn = document.getElementById('btnExcelAcciones');
+    var originalHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generando...';
+    try {
+        if (typeof ExcelJS === 'undefined') throw new Error('No se pudo cargar la librería de Excel.');
+        var ahora = new Date();
+        var exportado = ahora.toLocaleDateString('es-CL') + ' ' + ahora.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+        var wb  = accionesConstruirExcel(ExcelJS, FICHA_XL_SERVIDOR, exportado);
+        var buf = await wb.xlsx.writeBuffer();
+
+        var blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'acciones-' + String(FICHA_XL_SERVIDOR.iniciativa.codigo || 'iniciativa').replace(/[^a-zA-Z0-9]/g, '-') + '.xlsx';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    } catch (e) {
+        console.error(e);
+        $.alert({ title: 'Error', content: 'No se pudo generar el Excel. ' + $('<div>').text(e.message || '').html(), type: 'red', typeAnimated: true });
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+    }
+}
+</script>
+<?php endif; ?>
 
 <!-- ========== MODAL MAPA GEOLOCALIZACIÓN (fuera del form) ========== -->
 <div id="geoModal">

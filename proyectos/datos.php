@@ -9,7 +9,8 @@
 @session_start();
 $session = session_id();
 
-ini_set('display_errors', 1);
+// En producción los errores no se muestran: se registran en el log del servidor
+ini_set('display_errors', 0);
 error_reporting(E_ALL);
 
 if ( $session != ($_GET["token"] ?? '') ){
@@ -19,6 +20,7 @@ if ( $session != ($_GET["token"] ?? '') ){
 
 
 include_once("../conf/db.php");
+include_once("inc_filtros.php");
 
 $sql = "set names utf8mb4";
 $result = $db->query($sql);
@@ -32,6 +34,7 @@ $sql = "
 SELECT
   p.id,
   p.numero,
+  p.codigo,
   p.nombre_iniciativa                             AS nombre,
   p.cod_sector,
   p.sector,
@@ -51,40 +54,16 @@ SELECT
   COALESCE(s.sector_descripcion, p.sector)        AS sector_descripcion
 FROM proyectos p
 LEFT JOIN sectores s ON s.sector_id = p.cod_sector
-WHERE p.proyectos_status = 1
-  AND (
-        -- con ubicación principal
-        (p.point_x IS NOT NULL AND p.point_x <> 0 AND p.point_y IS NOT NULL AND p.point_y <> 0)
-        -- o con al menos una ubicación adicional
-     OR EXISTS (SELECT 1 FROM ubicaciones u
-                WHERE u.numero = p.numero
-                  AND u.latitud  IS NOT NULL AND u.latitud  <> '' AND u.latitud  <> '0'
-                  AND u.longitud IS NOT NULL AND u.longitud <> '' AND u.longitud <> '0')
-  )
-";
+WHERE " . filtro_where_base();
+
 // point_x = latitud, point_y = longitud (según la planilla de iniciativas)
 // Ubicaciones adicionales: tabla ubicaciones, enlazada por proyectos.numero
 
 
-// Lista de enteros separados por coma (para filtros por código)
-function lista_enteros($valor) {
-	$ids = array_filter(array_map('intval', explode(',', $valor)), function($n) { return $n > 0; });
-	return $ids ? implode(',', $ids) : '';
+// Filtros del panel (localidad, etapa, sector, brecha, atributo); ver inc_filtros.php
+foreach (filtro_condiciones($db) as $cond) {
+	$sql .= " AND $cond ";
 }
-
-// Filtro de SECTOR (sectores.sector_id = proyectos.cod_sector)
-$sector = isset($_GET["sector"]) ? lista_enteros(urldecode($_GET["sector"])) : "";
-if ($sector != "") {
-	$sql .= " AND p.cod_sector IN ($sector) ";
-}
-
-// Filtro de PROCESO (procesos.procesos_id = proyectos.cod_actividad_actual)
-$proceso = isset($_GET["proceso"]) ? lista_enteros(urldecode($_GET["proceso"])) : "";
-if ($proceso != "") {
-	$sql .= " AND p.cod_actividad_actual IN ($proceso) ";
-}
-
-// Los filtros "origen" y "estado" ya no existen en la tabla proyectos: se ignoran.
 
 $search = isset($_GET['search']) ? trim(urldecode($_GET['search'])) : '';
 
@@ -118,12 +97,11 @@ $sql .= " ORDER BY p.nombre_iniciativa";
 
 $result = mysqli_query($db, $sql);
 if (!$result) {
+    // el detalle queda en el log del servidor; al navegador solo se informa que hubo un error
+    error_log('datos.php: ' . mysqli_error($db) . ' | ' . $sql);
+    http_response_code(500);
     header('Content-Type: application/json');
-    echo json_encode([
-        "error" => true,
-        "message" => "Error de consulta: " . mysqli_error($db),
-        "sql" => $sql
-    ]);
+    echo json_encode(["error" => true, "message" => "No se pudieron cargar las iniciativas."]);
     exit;
 }
 $num_rows = $result->num_rows;

@@ -26,38 +26,63 @@ if(!$result = $db->query($sql)){
 }
 
 
-$sql="SELECT *  FROM   `sectores`  ORDER BY  sector_descripcion";
-if(!$ressector = $db->query($sql)){
-    die('Hay un error [' . $db->error . ']');
+include_once("inc_filtros.php");
+
+// ------------------------------------------------------------
+// Opciones de los filtros del mapa, con la cantidad de iniciativas
+// que hay en el mapa para cada opción. Solo se muestran opciones con iniciativas.
+// ------------------------------------------------------------
+$where_base = filtro_where_base();
+
+function filtro_consulta($db, $sql) {
+    $r = $db->query($sql);
+    if (!$r) die('Hay un error [' . $db->error . ']');
+    $filas = [];
+    while ($f = $r->fetch_assoc()) $filas[] = $f;
+    return $filas;
 }
-$row_sector = $ressector->fetch_assoc();  
 
-// Guardamos una copia para usar en los filtros
-$sql="SELECT *  FROM   `sectores`  ORDER BY  sector_descripcion";
-if(!$ressector_filtro = $db->query($sql)){
-    die('Hay un error [' . $db->error . ']');
+// Localidades cubiertas
+$sumas = [];
+foreach ($FILTRO_LOCALIDADES as $col => $nombre) $sumas[] = "SUM(p.`$col` = 1 OR " . FILTRO_COMUNAL . ") AS `$col`";
+$fila = filtro_consulta($db, "SELECT " . implode(', ', $sumas) . " FROM proyectos p WHERE $where_base")[0];
+$opt_localidad = [];
+foreach ($FILTRO_LOCALIDADES as $col => $nombre) {
+    if ((int) $fila[$col] > 0) $opt_localidad[] = ['valor' => $col, 'nombre' => $nombre, 'n' => (int) $fila[$col]];
 }
-$row_sector_filtro = $ressector_filtro->fetch_assoc();
 
-
-$sql="SELECT *  FROM   `procesos`  ORDER BY  procesos_descripcion";
-if(!$resproceso = $db->query($sql)){
-    die('Hay un error [' . $db->error . ']');
+// Etapa actual (en el orden del ciclo de desarrollo)
+$opt_etapa = [];
+foreach (filtro_consulta($db, "SELECT e.etapas_id, TRIM(e.etapas_descripcion) AS nombre, COUNT(p.id) AS n
+        FROM proyectos p JOIN etapas e ON e.etapas_id = p.cod_etapa_actual
+        WHERE $where_base GROUP BY e.etapas_id, e.etapas_descripcion ORDER BY e.etapas_id") as $f) {
+    $opt_etapa[] = ['valor' => $f['etapas_id'], 'nombre' => $f['nombre'], 'n' => (int) $f['n']];
 }
-$row_proceso = $resproceso->fetch_assoc();  
 
-$sql="SELECT *  FROM   `origen`  ORDER BY  origen";
-if(!$resorigen = $db->query($sql)){
-    die('Hay un error [' . $db->error . ']');
+// Sector (solo los que tienen iniciativas en el mapa; se usan también en la simbología)
+$opt_sector = [];
+foreach (filtro_consulta($db, "SELECT s.sector_id, TRIM(s.sector_descripcion) AS nombre, TRIM(s.sector_color) AS color, COUNT(p.id) AS n
+        FROM proyectos p JOIN sectores s ON s.sector_id = p.cod_sector
+        WHERE $where_base GROUP BY s.sector_id, s.sector_descripcion, s.sector_color ORDER BY nombre") as $f) {
+    $opt_sector[] = ['valor' => $f['sector_id'], 'nombre' => $f['nombre'], 'n' => (int) $f['n'], 'color' => $f['color']];
 }
-$row_origen = $resorigen->fetch_assoc();  
 
-
-$sql="SELECT *  FROM   `estados`  ORDER BY  id";
-if(!$resestado = $db->query($sql)){
-    die('Hay un error [' . $db->error . ']');
+// Dibuja un grupo de filtros como fichas (chips) seleccionables
+function filtro_grupo($titulo, $ayuda, $name, $opciones, $icono) {
+    if (!$opciones) return;
+    echo '<section class="fp-grupo" data-grupo="' . $name . '">';
+    echo '<button type="button" class="fp-grupo-tit" aria-expanded="true">'
+       . '<i class="' . $icono . '" aria-hidden="true"></i><span class="fp-grupo-nombre">' . htmlspecialchars($titulo) . '</span>'
+       . '<span class="fp-chevron" aria-hidden="true"></span></button>';
+    echo '<div class="fp-grupo-cuerpo"><p class="fp-ayuda">' . htmlspecialchars($ayuda) . '</p><div class="fp-chips">';
+    foreach ($opciones as $o) {
+        echo '<label class="fp-chip"><input type="checkbox" name="' . $name . '[]" value="' . htmlspecialchars($o['valor']) . '">';
+        echo '<span class="fp-chip-in">';
+        if (!empty($o['color'])) echo '<span class="fp-dot" style="background:' . htmlspecialchars($o['color']) . '"></span>';
+        echo '<span class="fp-chip-txt">' . htmlspecialchars($o['nombre']) . '</span></span></label>';
+    }
+    echo '</div></div></section>';
 }
-$row_estado = $resestado->fetch_assoc();  
 
 
 $q = "update stats set visitas = visitas + 1";
@@ -81,8 +106,8 @@ if(!$preg = $db->query($q)){
 
 
     <!-- Leaflet CSS y JS -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
-    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
     <!-- Leaflet MarkerCluster CSS y JS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.css" />
@@ -133,113 +158,57 @@ if(!$preg = $db->query($q)){
 <body style="margin:0px !important">
 
 
-<!-- tools -->
-<div id="box">
-  <div class="box-inner">
+<!-- filtros -->
+<div id="box" aria-hidden="true">
+  <div class="fp-fondo" onclick="cerrarFiltros();"></div>
+  <div class="fp-panel" role="dialog" aria-modal="true" aria-labelledby="fp-titulo">
 
-
-<div id="cerrar_filtros">
-  <a onclick="$('#box').toggle(250);" href="javascript:;" style="color: white; text-decoration:none">x</a>
-</div>
-
-	  
-<form id="form1" name="form1">
-<input type="hidden" name="ntem" id="ntem" value="<?php echo $ntem;?>">
-	
-
-
-
-<!-- selects -->
-<div id="selects">
-
-<div class="container" style="margin: 5px !important">
-    <div class="row">
-        <div class="col text-white form-check-label">
-
-
-        <!-- SECTOR -->
-        <div class="bloque-titulo">
-        SECTOR
-        </div>	  
-
-        <?php do { ?>
-
-        <div class="gtipo form-check form-switch form-check-inline">
-          <input style="margin-left:5px !important" type="checkbox" name="sector[]" value="<?php echo htmlspecialchars($row_sector_filtro["sector_id"]);?>" id="sector_<?php echo htmlspecialchars($row_sector_filtro["sector_id"]);?>" class="chk form-check-input">
-          <label for="sector_<?php echo htmlspecialchars($row_sector_filtro["sector_id"]);?>" class="form-check-label" style="border-width:0px !important"><?php echo htmlspecialchars($row_sector_filtro["sector_descripcion"]);?></label>
-        </div>
-
-        <?php } while ( $row_sector_filtro = $ressector_filtro->fetch_assoc() ); ?>
-        <!-- SECTOR -->
-
-        <!-- PROCESO -->
-        <div class="bloque-titulo">
-        PROCESO
-        </div>	  
-
-        <?php do { ?>
-
-        <div class="gtipo form-check form-switch form-check-inline">
-          <input style="margin-left:5px !important" type="checkbox" name="proceso[]" value="<?php echo htmlspecialchars($row_proceso["procesos_id"]);?>" id="proceso_<?php echo htmlspecialchars($row_proceso["procesos_id"]);?>" class="chk form-check-input">
-          <label for="proceso_<?php echo htmlspecialchars($row_proceso["procesos_id"]);?>" class="form-check-label" style="border-width:0px !important"><?php echo htmlspecialchars($row_proceso["procesos_descripcion"]);?></label>
-        </div>
-
-        <?php } while ( $row_proceso = $resproceso->fetch_assoc() ); ?>
-        <!-- PROCESO -->
-
-        <!-- ESTADO -->
-         <!--
-        <div class="bloque-titulo">
-        ESTADO
-        </div>	  
-
-        <?php do { ?>
-
-        <div class="gtipo form-check form-switch form-check-inline">
-          <input style="margin-left:5px !important" type="checkbox" name="estado[]" value="<?php echo htmlspecialchars($row_estado["estado"]);?>" id="estado_<?php echo htmlspecialchars($row_estado["id"]);?>" class="chk form-check-input">
-          <label for="estado_<?php echo htmlspecialchars($row_estado["id"]);?>" class="form-check-label" style="border-width:0px !important"><?php echo htmlspecialchars($row_estado["estado"]);?></label>
-        </div>
-
-        <?php } while ( $row_estado = $resestado->fetch_assoc() ); ?>
-        -->
-        <!-- ESTADO -->
-
-
-        </div>
+    <div class="fp-cabecera">
+      <div>
+        <h2 id="fp-titulo">Filtrar iniciativas</h2>
+        <p>Elige tu localidad, un tema o una etapa</p>
+      </div>
+      <button type="button" class="fp-cerrar" onclick="cerrarFiltros();" aria-label="Cerrar">&times;</button>
     </div>
+
+    <form id="form1" name="form1" class="fp-cuerpo" onsubmit="return false;">
+      <?php
+      filtro_grupo('Localidad', '¿Qué iniciativas benefician a tu localidad?', 'localidad', $opt_localidad, 'fas fa-map-marker-alt');
+      filtro_grupo('Tema', 'El área de la iniciativa. El color es el mismo de los puntos del mapa.', 'sector', $opt_sector, 'fas fa-tags');
+      filtro_grupo('Etapa', '¿En qué etapa de su desarrollo está la iniciativa?', 'etapa', $opt_etapa, 'fas fa-stream');
+      ?>
+      <p class="fp-nota">Puedes marcar varias opciones.</p>
+    </form>
+
+    <div class="fp-pie">
+      <button type="button" class="fp-btn fp-btn-sec" id="unselectall">Limpiar</button>
+      <button type="button" class="fp-btn fp-btn-pri" id="aplicar1" onclick="procesar();">Ver iniciativas</button>
+    </div>
+
+  </div>
 </div>
 
 
-
-
-
-
-
-
-
-
-
-</div>	  
-<!-- selects -->
-
-<div style="background-color: var(--fondo-filtros); padding: 10px; text-align: right; border-top: 1px solid var(--segundo);">	
-  <button type="button" class="btn btn-info" id="selectall">Todos</button>
-  <button type="button" class="btn btn-info" id="unselectall">Ninguno</button>
-
-
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-<input onclick="$('#box').toggle(250);procesar();" style="float:right" name="aplicar1" type="button" class="btn btn-dark" id="aplicar1" value="Aplicar filtros">
-
-
-</form>	  	
-
+<!-- ficha de la iniciativa -->
+<div id="panel-ficha" aria-hidden="true">
+  <div class="fp-fondo" onclick="cerrarFicha();"></div>
+  <div class="fp-panel fp-panel-ficha" role="dialog" aria-modal="true" aria-labelledby="ficha-titulo">
+    <div class="fp-cabecera fp-cabecera-ficha">
+      <h2 id="ficha-titulo">Ficha de la iniciativa</h2>
+      <div class="compartir-caja" id="ficha-compartir">
+        <button type="button" class="fp-compartir" onclick="menuCompartir();" aria-haspopup="true" aria-expanded="false" aria-label="Compartir esta iniciativa"><i class="fas fa-share-alt"></i> Compartir</button>
+        <div class="compartir-menu" role="menu">
+          <a role="menuitem" href="#" data-red="whatsapp"><span class="cm-ico cm-wsp"><i class="fab fa-whatsapp"></i></span>WhatsApp</a>
+          <a role="menuitem" href="#" data-red="x"><span class="cm-ico cm-x">𝕏</span>X (Twitter)</a>
+          <a role="menuitem" href="#" data-red="facebook"><span class="cm-ico cm-fb"><i class="fab fa-facebook-f"></i></span>Facebook</a>
+          <a role="menuitem" href="#" data-red="copiar"><span class="cm-ico cm-link"><i class="fas fa-link"></i></span>Copiar enlace</a>
+        </div>
+      </div>
+      <button type="button" class="fp-cerrar" onclick="cerrarFicha();" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="fp-cuerpo" id="ficha-contenido"></div>
+  </div>
 </div>
-
-<div style="height: 15px; clear: both"></div>	  
-	  
-
-</div>	
-</div>	
 
 
 <div id="logo_container">
@@ -249,7 +218,9 @@ if(!$preg = $db->query($q)){
 
 
 
-<div id="map_canvas"></div>	
+<div id="map_canvas"></div>
+
+<div id="aviso" role="status" aria-live="polite"></div>	
 
 
 
@@ -270,7 +241,7 @@ if(!$preg = $db->query($q)){
 
 <div id="m4">
   <a style="text-decoration:none; color:white" href="javascript:;">
-    <i class="fa-regular fa-square-check"></i>&nbsp; Filtrar información
+    <i class="fa-regular fa-square-check"></i>&nbsp; Filtrar información<span id="filtros-activos"></span>
   </a>
 </div>
 
@@ -284,16 +255,11 @@ if(!$preg = $db->query($q)){
   <div id="m5-container">
 
   <ul>
-  <?php 
-  // Resetear el puntero del resultado para la simbología
-  $ressector->data_seek(0);
-  $row_sector = $ressector->fetch_assoc();
-  do { ?>
+<?php foreach ($opt_sector as $o) { ?>
   <li style="text-align:left !important; margin-left:-20px; list-style-type:none">
-  <div class="square" style="background-color:<?php echo trim($row_sector['sector_color']);?>"></div><?php echo trim($row_sector['sector_descripcion']);?>
+  <div class="square" style="background-color:<?php echo htmlspecialchars($o['color']);?>"></div><?php echo htmlspecialchars($o['nombre']);?>
   </li>
-
-  <?php } while( $row_sector = $ressector->fetch_assoc() );?>
+  <?php } ?>
   </ul>
 
   </div>
@@ -374,6 +340,8 @@ Mostrando <span id="filas">n</span> iniciativas
 
 
 
+    <div id="cerca" role="button" tabindex="0" title="Ver iniciativas cerca de mí" aria-label="Ver iniciativas cerca de mí"><i class="fas fa-location-arrow"></i></div>
+
     <div id="zoom-in">
         +
     </div>  
@@ -381,6 +349,8 @@ Mostrando <span id="filas">n</span> iniciativas
     <div id="zoom-out">
         -
     </div> 
+
+    <div id="ayuda" title="¿Cómo usar el mapa?" role="button" tabindex="0" aria-label="¿Cómo usar el mapa?">?</div>
 
     <div id="acerca">
         <img src="img/info.png" alt="Acerca de" style="width: 28px; padding-top: 3px; cursor: pointer !important;">

@@ -9,7 +9,7 @@
 // ACCIONES DE LA RUTA CRÍTICA (tabla acciones, enlazada por acciones.codigo_iniciativa = proyectos.codigo)
 //   GET  task=list    proyectos_id
 //   GET  task=get     proyectos_id, acciones_id
-//   POST task=save    proyectos_id, acciones_id (0 = nueva), nombre_accion, inicio, fin, verificador
+//   POST task=save    proyectos_id, acciones_id (0 = nueva), nombre_accion, inicio, fin, verificador, estado
 //   POST task=delete  proyectos_id, acciones_id
 // Siempre responde JSON: { ok: true|false, mensaje?, id?, data? }
 // ************************************************************
@@ -54,6 +54,10 @@ function fecha_valida($v) {
 }
 
 
+// Estados permitidos para una acción
+$ESTADOS_ACCION = ['Programada', 'En proceso', 'Realizada'];
+
+
 $task = $_GET['task'] ?? $_POST['task'] ?? '';
 if (!in_array($task, ['list', 'get', 'save', 'delete'], true)) {
     responder(['ok' => false, 'mensaje' => 'Tarea no válida.'], 400);
@@ -79,7 +83,7 @@ if ($codigo === '') {
 // ---------- Listar (ordenado por inicio, igual que la ficha)
 if ($task === 'list') {
     $stmt = $db->prepare("
-        SELECT id, nombre_accion, inicio, fin, verificador
+        SELECT id, nombre_accion, inicio, fin, verificador, estado
         FROM acciones
         WHERE codigo_iniciativa = ?
         ORDER BY (inicio IS NULL), inicio, (fin IS NULL), fin, id
@@ -94,7 +98,7 @@ $aid = (int) ($_GET['acciones_id'] ?? $_POST['acciones_id'] ?? 0);
 
 // La acción debe pertenecer a esta iniciativa
 if ($aid > 0) {
-    $stmt = $db->prepare("SELECT id, codigo_iniciativa, nombre_accion, inicio, fin, verificador FROM acciones WHERE id = ? AND codigo_iniciativa = ? LIMIT 1");
+    $stmt = $db->prepare("SELECT id, codigo_iniciativa, nombre_accion, inicio, fin, verificador, estado FROM acciones WHERE id = ? AND codigo_iniciativa = ? LIMIT 1");
     $stmt->bind_param('is', $aid, $codigo);
     $stmt->execute();
     $accion = $stmt->get_result()->fetch_assoc();
@@ -142,9 +146,13 @@ $nombre      = mb_substr(trim((string) ($_POST['nombre_accion'] ?? '')), 0, 255)
 $verificador = mb_substr(trim((string) ($_POST['verificador'] ?? '')), 0, 255);
 $inicio      = fecha_valida($_POST['inicio'] ?? '');
 $fin         = fecha_valida($_POST['fin'] ?? '');
+$estado      = trim((string) ($_POST['estado'] ?? ''));
 
 if ($nombre === '') {
     responder(['ok' => false, 'mensaje' => 'Ingrese el nombre de la acción.']);
+}
+if (!in_array($estado, $ESTADOS_ACCION, true)) {
+    responder(['ok' => false, 'mensaje' => 'Seleccione un estado válido para la acción.']);
 }
 if ($inicio === false || $fin === false) {
     responder(['ok' => false, 'mensaje' => 'Las fechas deben tener formato válido (AAAA-MM-DD).']);
@@ -156,13 +164,13 @@ if ($verificador === '') $verificador = null;
 
 if ($aid > 0) {
     $antes = audit_snapshot($db, 'acciones', $aid);
-    $stmt  = $db->prepare("UPDATE acciones SET nombre_accion = ?, inicio = ?, fin = ?, verificador = ? WHERE id = ? AND codigo_iniciativa = ?");
-    $stmt->bind_param('ssssis', $nombre, $inicio, $fin, $verificador, $aid, $codigo);
+    $stmt  = $db->prepare("UPDATE acciones SET nombre_accion = ?, inicio = ?, fin = ?, verificador = ?, estado = ? WHERE id = ? AND codigo_iniciativa = ?");
+    $stmt->bind_param('sssssis', $nombre, $inicio, $fin, $verificador, $estado, $aid, $codigo);
     if (!$stmt->execute()) responder(['ok' => false, 'mensaje' => 'No se pudo guardar la acción.'], 500);
     audit_cambios($db, 'acciones', $aid, $antes);
 } else {
-    $stmt = $db->prepare("INSERT INTO acciones (codigo_iniciativa, nombre_accion, inicio, fin, verificador) VALUES (?, ?, ?, ?, ?)");
-    $stmt->bind_param('sssss', $codigo, $nombre, $inicio, $fin, $verificador);
+    $stmt = $db->prepare("INSERT INTO acciones (codigo_iniciativa, nombre_accion, inicio, fin, verificador, estado) VALUES (?, ?, ?, ?, ?, ?)");
+    $stmt->bind_param('ssssss', $codigo, $nombre, $inicio, $fin, $verificador, $estado);
     if (!$stmt->execute()) responder(['ok' => false, 'mensaje' => 'No se pudo guardar la acción.'], 500);
     $aid = (int) $db->insert_id;
     audit_crear($db, 'acciones', $aid, 'Acción creada');

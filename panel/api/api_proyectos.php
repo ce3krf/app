@@ -81,6 +81,7 @@ $CAMPOS_EDITABLES = array_merge([
     'plazos_ejecucion_anos', 'inicio', 'termino',
     'cod_etapa_actual', 'etapa_actual', 'cod_actividad_actual', 'actividad_actual',
     'responsable_del_mantenimiento', 'financiamiento_del_mantenimiento', 'pm',
+    'proyectos_status',   // Visible en el mapa: 1 = sí, 0 = no
 ], array_keys($LOCALIDADES));
 
 
@@ -156,7 +157,7 @@ if ( isset($_GET["task"]) && $_GET["task"] == "list" ) {
             FROM ubicaciones
             GROUP BY numero
         ) ub ON ub.numero = p.numero
-        WHERE p.proyectos_status = 1
+        -- Se listan todas: proyectos_status solo indica si se ve en el mapa público
         ORDER BY p.nombre_iniciativa ASC
     ";
 
@@ -181,6 +182,9 @@ if ( isset($_GET["task"]) && $_GET["task"] == "list" ) {
         $row['total_actividades']           = $total_act;
         $row['actividades_completas']       = $act_comp;
         $row['monto_actividades_completas'] = $monto_comp;
+
+        // Visible en el mapa (texto para el listado / exportación)
+        $row['visible_mapa'] = ((string) $row['proyectos_status'] === '1') ? 'Sí' : 'No';
 
         // Avances calculados al vuelo (ya no existen como columnas)
         $row['avance_actividades'] = ($total_act > 0) ? round($act_comp * 100.0 / $total_act, 2) : 0.0;
@@ -228,7 +232,7 @@ if ( isset($_GET["task"]) && $_GET["task"] == "export_detalle" ) {
         $sql = "
             SELECT p.id AS proyecto_id, t.etapa, e.etapas_descripcion AS etapa_txt, t.monto, t.fuente
             FROM $tabla_det t
-            INNER JOIN proyectos p ON p.numero = t.numero AND p.proyectos_status = 1
+            INNER JOIN proyectos p ON p.numero = t.numero
             LEFT JOIN etapas e ON e.etapas_id = t.etapa
             ORDER BY p.numero, t.etapa, t.id
         ";
@@ -258,6 +262,7 @@ if ( isset($_POST["task"]) && $_POST["task"] == "update" ) {
 
     $antes = audit_snapshot($db, 'proyectos', $id);
 
+    _normalizar_visible_mapa();
     $pdf = _subir_pdf($id);
     _guardar_campos($db, $id, $CAMPOS_EDITABLES, $LOCALIDADES, $user_id);
     _recalcular_totales($db, $id);
@@ -381,6 +386,7 @@ if ( isset($_POST["task"]) && $_POST["task"] == "insert" ) {
     // INSERT_ID para evitar race conditions
     $nuevo_id = $db->insert_id;
 
+    _normalizar_visible_mapa();
     $pdf = _subir_pdf($nuevo_id);
     _guardar_campos($db, $nuevo_id, $CAMPOS_EDITABLES, $LOCALIDADES, $user_id);
     _recalcular_totales($db, $nuevo_id);
@@ -648,6 +654,16 @@ function _validar_permiso_area(mysqli $db, $perfil, int $user_id, string $accion
     if ((int) $row['cnt'] === 0) {
         http_response_code(403);
         die("No tiene permisos para $accion una iniciativa de ese instrumento.");
+    }
+}
+
+
+/**
+ * Visible en el mapa (proyectos_status): solo se acepta 1 o 0.
+ */
+function _normalizar_visible_mapa(): void {
+    if (array_key_exists('proyectos_status', $_POST)) {
+        $_POST['proyectos_status'] = ((string) $_POST['proyectos_status'] === '1') ? '1' : '0';
     }
 }
 

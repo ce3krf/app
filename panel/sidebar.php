@@ -29,11 +29,20 @@
         </li>
 
         <li class="nav-item">
-            <a class="nav-link sidebar-link" href="#" target="_blank">
+            <a class="nav-link sidebar-link" href="brechas.php" target="_self">
+                <span class="link-text">Brechas</span>
+                <span class="link-indicator"></span>
+            </a>
+        </li>          
+
+        <li class="nav-item">
+            <a class="nav-link sidebar-link" href="seguimiento.php" target="_self">
                 <span class="link-text">Seguimiento</span>
                 <span class="link-indicator"></span>
             </a>
         </li>        
+
+              
 
         <li class="nav-item">
             <a class="nav-link sidebar-link" href="../proyectos" target="_blank">
@@ -68,6 +77,8 @@
                 <span class="link-indicator"></span>
             </a>
         </li>
+
+<!--        
         <?php if (($_SESSION['usuarios_profile'] ?? '') === 'ADMINISTRADOR') { ?>
         <li class="nav-item">
             <a class="nav-link sidebar-link" href="auditoria.php">
@@ -76,6 +87,8 @@
             </a>
         </li>
         <?php } ?>
+-->
+
         <li class="nav-item">
             <a class="nav-link sidebar-link" href="guia_uso.php">
                 <span class="link-text">Guía de uso</span>

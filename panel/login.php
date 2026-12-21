@@ -1,6 +1,7 @@
 <?php
-// Fondo aleatorio: img/00.jpg a img/03.jpg
-$fondo = 'img/' . sprintf('%02d', random_int(0, 3)) . '.jpg';
+// Fondo aleatorio: cualquier .jpg dentro de bck/
+$fondos = glob(__DIR__ . '/bck/*.jpg');
+$fondo  = $fondos ? 'bck/' . basename($fondos[array_rand($fondos)]) : 'img/00.jpg';
 ?>
 <!DOCTYPE html>
 <html>
