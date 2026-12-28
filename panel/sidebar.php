@@ -28,6 +28,8 @@
             </a>
         </li>
 
+   
+
         <li class="nav-item">
             <a class="nav-link sidebar-link" href="brechas.php" target="_self">
                 <span class="link-text">Brechas</span>
@@ -42,6 +44,12 @@
             </a>
         </li>        
 
+        <li class="nav-item">
+            <a class="nav-link sidebar-link" href="informe_iniciativas.php">
+                <span class="link-text">Inversión por instrumento</span>
+                <span class="link-indicator"></span>
+            </a>
+        </li>     
               
 
         <li class="nav-item">
@@ -107,7 +115,7 @@
 <!-- Submenú flotante FUERA del sidebar -->
 <div id="parametrosSubmenu" class="submenu-floating">
     <div class="submenu-header">Parámetros del Sistema</div>
-    <a href="areas.php" class="submenu-item">Áreas municipales</a>
+    <!-- <a href="areas.php" class="submenu-item">Áreas municipales</a> -->
     <a href="instrumentos.php" class="submenu-item">Instrumentos</a>
     <a href="sectores.php" class="submenu-item">Sectores</a>
     <a href="subsectores.php" class="submenu-item">Subsectores</a>

@@ -10,6 +10,8 @@
 include("../conf/db.php");		
 include('functions.php');
 
+
+
 // Cargar instrumentos para el filtro
 $instrumentos_filtro = [];
 $res_inst_f = $db->query("SELECT instrumentos_id, instrumentos_descripcion FROM instrumentos ORDER BY instrumentos_descripcion");

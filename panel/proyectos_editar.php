@@ -3,7 +3,7 @@
 // Autor: Marcelo Jiménez
 // Fulltrust Software
 // https://www.fulltrust.net
-// Fecha última actualización: 2026-11-23
+// Fecha última actualización: 2026-12-21
 // ************************************************************
 ?>
 <?php
@@ -239,10 +239,11 @@ $codigo_acciones = trim((string) ($row['codigo'] ?? ''));
 
 if (!$es_nuevo && $codigo_acciones !== '') {
     $stmt = $db->prepare("
-        SELECT id, nombre_accion, inicio, fin, verificador, estado
+        SELECT id, codigo_accion, etapa, nombre_accion, resultado_esperado, verificador, responsable, actores,
+               inicio, duracion_meses, fin, fin_bloque, estado
         FROM acciones
         WHERE codigo_iniciativa = ?
-        ORDER BY (inicio IS NULL), inicio, (fin IS NULL), fin, id
+        ORDER BY (inicio IS NULL), inicio, id
     ");
     $stmt->bind_param('s', $codigo_acciones);
     $stmt->execute();
@@ -601,6 +602,7 @@ $lng_actual = $row['point_y'] ?? '';
 .gantt-barra.ini { border-top-left-radius: 8px; border-bottom-left-radius: 8px; margin-left: 2px; }
 .gantt-barra.fin { border-top-right-radius: 8px; border-bottom-right-radius: 8px; margin-right: 2px; }
 .accion-verificador { font-size: 12px; color: #6c757d; margin-top: 3px; }
+.accion-codigo { font-size: 12px; font-weight: 600; color: #1a5276; margin-bottom: 2px; }
 
 /* Acciones: estado como texto con fondo de color */
 .estado-badge {
@@ -1542,9 +1544,19 @@ Muestra las acciones de la ruta crítica de esta iniciativa, ordenadas por fecha
         <span class="estado-badge <?php echo $est_clase; ?>"><?php echo $est_txt !== '' ? h($est_txt) : 'Sin estado'; ?></span>
       </td>
       <td>
+        <?php $cab_accion = implode(' · ', array_filter([(string) $a['codigo_accion'], (string) $a['etapa']])); ?>
+        <?php if ($cab_accion !== ''): ?>
+        <div class="accion-codigo"><?php echo h($cab_accion); ?></div>
+        <?php endif; ?>
         <?php echo h($a['nombre_accion']); ?>
+        <?php if (!empty($a['resultado_esperado'])): ?>
+        <div class="accion-verificador" title="Resultado / hito esperado"><i class="fa-solid fa-bullseye"></i>&nbsp;<?php echo h($a['resultado_esperado']); ?></div>
+        <?php endif; ?>
         <?php if (!empty($a['verificador'])): ?>
-        <div class="accion-verificador"><i class="fa-solid fa-check-double"></i>&nbsp;<?php echo h($a['verificador']); ?></div>
+        <div class="accion-verificador" title="Verificador"><i class="fa-solid fa-check-double"></i>&nbsp;<?php echo h($a['verificador']); ?></div>
+        <?php endif; ?>
+        <?php if (!empty($a['responsable'])): ?>
+        <div class="accion-verificador" title="Responsable"><i class="fa-regular fa-user"></i>&nbsp;<?php echo h($a['responsable']); ?></div>
         <?php endif; ?>
       </td>
       <td class="text-center text-nowrap"><?php echo fecha_cl($a['inicio']); ?></td>
@@ -2494,6 +2506,13 @@ foreach ($acciones as $a) {
         'estado'      => trim((string) ($a['estado'] ?? '')),
         'nombre'      => (string) $a['nombre_accion'],
         'verificador' => (string) ($a['verificador'] ?? ''),
+        'codigo'      => (string) ($a['codigo_accion'] ?? ''),
+        'etapa'       => (string) ($a['etapa'] ?? ''),
+        'resultado'   => (string) ($a['resultado_esperado'] ?? ''),
+        'responsable' => (string) ($a['responsable'] ?? ''),
+        'actores'     => (string) ($a['actores'] ?? ''),
+        'duracion'    => $a['duracion_meses'] === null ? null : (int) $a['duracion_meses'],
+        'bloque_iso'  => (string) ($a['fin_bloque'] ?? ''),
         'inicio'      => fecha_cl($a['inicio']),
         'fin'         => fecha_cl($a['fin']),
         'inicio_iso'  => (string) ($a['inicio'] ?? ''),
@@ -3031,8 +3050,15 @@ function fichaConstruirExcel(ExcelJS, D) {
 
             unir(r, 3, r, 8);
             var ca = ws.getCell(r, 3);
-            var rich = [{ text: a.nombre || '', font: { size: 10, color: { argb: 'FF212529' } } }];
-            if (a.verificador) rich.push({ text: '\n✔ ' + a.verificador, font: { size: 8, color: { argb: argb(C.gris) } } });
+            var cabAccion = [a.codigo, a.etapa].filter(Boolean).join(' · ');
+            var detalles = [];
+            if (a.resultado)   detalles.push('Resultado: ' + a.resultado);
+            if (a.verificador) detalles.push('Verificador: ' + a.verificador);
+            if (a.responsable) detalles.push('Responsable: ' + a.responsable);
+            var rich = [];
+            if (cabAccion) rich.push({ text: cabAccion + '\n', font: { bold: true, size: 8, color: { argb: argb(C.azul2) } } });
+            rich.push({ text: a.nombre || '', font: { size: 10, color: { argb: 'FF212529' } } });
+            detalles.forEach(function (t) { rich.push({ text: '\n' + t, font: { size: 8, color: { argb: argb(C.gris) } } }); });
             ca.value = { richText: rich };
             ca.alignment = { vertical: 'middle', wrapText: true, indent: 1 };
 
@@ -3054,7 +3080,8 @@ function fichaConstruirExcel(ExcelJS, D) {
                     if (colSem[s]) ws.getCell(r, colSem[s]).fill = relleno(est.fondo === SIN_ESTADO.fondo ? 'ADB5BD' : est.fondo);
                 }
             }
-            var nl = lineas(a.nombre, 6) + (a.verificador ? lineas(a.verificador, 6, ANCHO_COL * 1.25) : 0);
+            var nl = lineas(a.nombre, 6) + (cabAccion ? 1 : 0) +
+                     detalles.reduce(function (n, t) { return n + lineas(t, 6, ANCHO_COL * 1.25); }, 0);
             alto(Math.max(22, nl * 13 + 8)); r++;
         });
         espacio(4);
@@ -3200,13 +3227,21 @@ function accionesConstruirExcel(ExcelJS, S, exportado) {
         { t: 'CÓDIGO INICIATIVA', w: 13, al: 'center' },
         { t: 'INICIATIVA',        w: 40 },
         { t: 'N°',                w: 5,  al: 'center' },
+        { t: 'ID ACCIÓN',         w: 12, al: 'center' },
+        { t: 'ETAPA',             w: 18 },
         { t: 'ESTADO',            w: 13, al: 'center' },
         { t: 'ACCIÓN',            w: 50 },
+        { t: 'RESULTADO / HITO ESPERADO', w: 40 },
         { t: 'VERIFICADOR',       w: 40 },
+        { t: 'RESPONSABLE',       w: 30 },
+        { t: 'ACTORES A COORDINAR', w: 35 },
         { t: 'INICIO',            w: 12, al: 'center' },
-        { t: 'FIN',               w: 12, al: 'center' }
+        { t: 'DURACIÓN (MESES)',  w: 11, al: 'center' },
+        { t: 'FIN',               w: 12, al: 'center' },
+        { t: 'FIN DEL BLOQUE',    w: 12, al: 'center' }
     ];
     var FILA_CAB = 6;
+    function nCol(titulo) { return COLS.findIndex(function (c) { return c.t === titulo; }) + 1; }
 
     var wb = new ExcelJS.Workbook();
     wb.creator = 'Fulltrust Software';
@@ -3259,8 +3294,9 @@ function accionesConstruirExcel(ExcelJS, S, exportado) {
     S.acciones.forEach(function (a, k) {
         var r = FILA_CAB + 1 + k;
         var est = ESTADOS[a.estado] || SIN_ESTADO;
-        var vals = [I.numero === '' ? null : I.numero, I.codigo, I.nombre, k + 1, a.estado || 'Sin estado',
-                    a.nombre, a.verificador || null, fecha(a.inicio_iso), fecha(a.fin_iso)];
+        var vals = [I.numero === '' ? null : I.numero, I.codigo, I.nombre, k + 1, a.codigo || null, a.etapa || null, a.estado || 'Sin estado',
+                    a.nombre, a.resultado || null, a.verificador || null, a.responsable || null, a.actores || null,
+                    fecha(a.inicio_iso), a.duracion, fecha(a.fin_iso), fecha(a.bloque_iso)];
         vals.forEach(function (v, i) {
             var cel = ws.getCell(r, i + 1);
             cel.value = v;
@@ -3269,13 +3305,12 @@ function accionesConstruirExcel(ExcelJS, S, exportado) {
             cel.border = { bottom: { style: 'thin', color: { argb: 'FFDEE2E6' } } };
             if (k % 2 === 1) cel.fill = relleno('F8F9FA');
         });
-        ws.getCell(r, 8).numFmt = 'dd/mm/yyyy';
-        ws.getCell(r, 9).numFmt = 'dd/mm/yyyy';
-        var ce = ws.getCell(r, 5);
+        ['INICIO', 'FIN', 'FIN DEL BLOQUE'].forEach(function (t) { ws.getCell(r, nCol(t)).numFmt = 'dd/mm/yyyy'; });
+        var ce = ws.getCell(r, nCol('ESTADO'));
         ce.fill = relleno(est.fondo);
         ce.font = { bold: true, size: 9, color: { argb: argb(est.texto) } };
         ce.alignment = { vertical: 'middle', horizontal: 'center' };
-        ws.getRow(r).height = Math.max(18, Math.max(lineas(a.nombre, 50), lineas(a.verificador, 40), lineas(I.nombre, 40)) * 13 + 5);
+        ws.getRow(r).height = Math.max(18, Math.max(lineas(a.nombre, 50), lineas(a.resultado, 40), lineas(a.verificador, 40), lineas(a.responsable, 30), lineas(a.actores, 35), lineas(a.etapa, 18), lineas(I.nombre, 40)) * 13 + 5);
     });
 
     ws.autoFilter = { from: { row: FILA_CAB, column: 1 }, to: { row: FILA_CAB + Math.max(1, S.acciones.length), column: ULT } };
